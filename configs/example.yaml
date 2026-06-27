@@ -1,0 +1,47 @@
+# Example configuration for train_script
+# Usage: bash train.sh 16 22 --config configs/example.yaml
+# All values override defaults from config.py DEFAULTS
+
+# Model
+model_preset: qwen3-150M          # or qwen3-0.6B
+tokenizer_path: /mnt/models/MiniCPM
+seq_length: 4096
+
+# Training
+tp: 1
+pp: 1
+mbs: 13
+gbs: 1664
+train_iters: 300000
+lr: "5e-4"
+min_lr: "5e-5"
+lr_warmup_iters: 3000
+weight_decay: "1e-4"
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/0627
+ckpt_load_dir: /mnt/models/0627
+save_interval: 5000
+
+# Data
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+  - CPM/Fineweb-Edu-Chinese
+  - CPM/Ultra-FineWeb-L3
+  - CPM/fineweb-edu-merged
+  - CPM/dclm-edu
+dir_weights:
+  - "0.30"
+  - "0.20"
+  - "0.20"
+  - "0.30"
+data_cache_path: /mnt/models/dataset_cache_final
+
+# Logging
+wandb_project: "0521"
+wandb_experiment: my-experiment-01
+log_interval: 10
+eval_interval: 10000
+
+# Distributed
+master_port: 26011

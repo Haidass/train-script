@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+generated/
+logs/
+*.log
+wandb_logs/
+tensorboard_logs/
+*.json.bak
+.env

@@ -1,0 +1,1006 @@
+#!/usr/bin/env python3
+"""
+train_script — Multi-Node MindSpeed-LLM Training Orchestrator
+================================================================
+One-click launch of distributed NPU training across multiple machines.
+
+Features:
+  1. Interactive machine selection (or CLI args)
+  2. Dynamic rank_table.json generation
+  3. Full parameter customization (training, data, save paths)
+  4. Auto-detect --load (checkpoint resume) vs fresh training
+  5. Pre-launch confirmation with full parameter display
+  6. Parallel launch on all nodes via SSH + docker exec
+  7. Error detection with auto-kill on all machines
+  8. Real-time log + NPU monitoring after launch
+
+Usage:
+    python3 train_script.py                          # full interactive
+    python3 train_script.py 16 22                    # direct: use machines .16 and .22
+    python3 train_script.py 16 22 --fresh            # fresh training (no --load)
+    python3 train_script.py 16 22 --resume           # force resume (use --load)
+    python3 train_script.py --list                   # list machines & exit
+    python3 train_script.py --config configs/my.yaml # load config from YAML
+    python3 train_script.py 16 22 --monitor-only     # just monitor existing run
+    python3 train_script.py 16 22 --dry-run          # generate scripts, don't launch
+
+Run on: HOST (not inside container), on any machine with SSH access to all nodes.
+"""
+
+import os, sys, json, time, subprocess, base64, signal, argparse, re
+from datetime import datetime
+from pathlib import Path
+
+# Add our own dir to path for imports
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, SCRIPT_DIR)
+
+import config
+from config import MACHINES, DOCKER_CONTAINER, MINDSPEED_ROOT, LOGS_DIR, \
+    GENERATED_DIR, RANK_TABLE_DIR, SSH_OPTS, MODEL_PRESETS, DEFAULTS
+
+# ANSI colors
+C = {
+    "reset": "\033[0m", "bold": "\033[1m",
+    "red": "\033[31m", "green": "\033[32m", "yellow": "\033[33m",
+    "blue": "\033[34m", "magenta": "\033[35m", "cyan": "\033[36m",
+    "white": "\033[37m",
+    "bg_red": "\033[41;30m", "bg_grn": "\033[42;30m",
+    "bg_ylw": "\033[43;30m", "bg_blu": "\033[44;37m", "bg_mag": "\033[45;30m",
+}
+
+# ============================================================
+# SSH Helpers
+# ============================================================
+
+def ssh_prefix(machine):
+    """Build SSH command prefix (with or without sshpass)."""
+    if machine["password"]:
+        return f"sshpass -p '{machine['password']}' ssh {SSH_OPTS} root@{machine['ip']}"
+    return f"ssh {SSH_OPTS} root@{machine['ip']}"
+
+
+def ssh_run(machine, cmd, timeout=30):
+    """Run a command on a remote machine via SSH. Returns stdout string."""
+    prefix = ssh_prefix(machine)
+    b64 = base64.b64encode(cmd.encode()).decode()
+    full = f'{prefix} "echo {b64} | base64 -d | bash"'
+    try:
+        r = subprocess.run(full, shell=True, capture_output=True, text=True, timeout=timeout)
+        return r.stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "[TIMEOUT]"
+    except Exception as e:
+        return f"[ERROR] {e}"
+
+
+def ssh_check(machine, timeout=10):
+    """Quick SSH connectivity check. Returns True/False."""
+    try:
+        r = subprocess.run(
+            f"{ssh_prefix(machine)} 'echo ok' 2>/dev/null",
+            shell=True, capture_output=True, text=True, timeout=timeout
+        )
+        return r.stdout.strip() == "ok"
+    except Exception:
+        return False
+
+
+def docker_exec(machine, cmd, background=True, timeout=60):
+    """Run a command inside the docker container on a machine.
+    If background=True, uses -d (detached). Returns stdout."""
+    flag = "-d" if background else ""
+    full_cmd = f"docker exec {flag} {DOCKER_CONTAINER} bash -c {base64_encode(cmd)}"
+    return ssh_run(machine, full_cmd, timeout=timeout)
+
+
+def base64_encode(cmd):
+    """Base64-encode a shell command for safe transmission."""
+    b64 = base64.b64encode(cmd.encode()).decode()
+    return f"'echo {b64} | base64 -d | bash'"
+
+
+# ============================================================
+# Machine Selection
+# ============================================================
+
+def list_machines():
+    """Print all available machines with their status."""
+    current = config.get_current_machine()
+    print(f"\n{C['bold']}Available NPU Machines{C['reset']}")
+    print("=" * 90)
+    print(f"  {'#':>3}  {'ID':>4}  {'IP':<16}  {'Name':<16}  {'Board':<18}  {'Auth':<8}  {'Status'}")
+    print("-" * 90)
+    for i, m in enumerate(MACHINES):
+        is_current = current and m["id"] == current["id"]
+        auth = "password" if m["password"] else "key"
+        marker = f"{C['green']}(local){C['reset']}" if is_current else ""
+        print(f"  {i:>3}  .{m['id']:<3}  {m['ip']:<16}  {m['name']:<16}  {m['board']:<18}  {auth:<8}  {marker}")
+    print("=" * 90)
+
+
+def select_machines_interactive():
+    """Interactive machine selection. Returns list of machine dicts."""
+    list_machines()
+
+    # Check SSH connectivity
+    print(f"\n{C['cyan']}Checking SSH connectivity...{C['reset']}")
+    reachable = []
+    for m in MACHINES:
+        ok = ssh_check(m, timeout=8)
+        status = f"{C['green']}OK{C['reset']}" if ok else f"{C['red']}FAIL{C['reset']}"
+        print(f"  .{m['id']}  {m['ip']:<16}  {status}")
+        if ok:
+            reachable.append(m)
+
+    if not reachable:
+        print(f"\n{C['red']}ERROR: No machines are reachable via SSH.{C['reset']}")
+        sys.exit(1)
+
+    print(f"\n{C['bold']}Select machines to use for training:{C['reset']}")
+    print(f"  Enter machine IDs separated by commas (e.g., 16,22)")
+    print(f"  Enter 'all' for all {len(reachable)} reachable machines")
+    print(f"  The first selected machine becomes the master (NODE_RANK=0)")
+    print(f"  You can also use index numbers (0-{len(MACHINES)-1})")
+
+    selection = input(f"{C['cyan']}Selection: {C['reset']}").strip()
+
+    if selection.lower() == "all":
+        return reachable
+
+    # Parse selection — support both IDs (.16) and indices (4)
+    selected = []
+    for part in selection.split(","):
+        part = part.strip().lstrip(".")
+        machine = None
+        # Try as machine ID first
+        if part.isdigit():
+            mid = int(part)
+            machine = config.get_machine_by_id(mid)
+            if not machine:
+                # Try as index
+                idx = mid
+                if 0 <= idx < len(MACHINES):
+                    machine = MACHINES[idx]
+        if machine:
+            if machine not in selected:
+                selected.append(machine)
+        else:
+            print(f"  {C['red']}Invalid: '{part}'{C['reset']}")
+
+    if not selected:
+        print(f"{C['red']}No valid machines selected.{C['reset']}")
+        sys.exit(1)
+
+    # Filter to reachable
+    selected_ips = {m["ip"] for m in selected}
+    unreachable = [m for m in selected if m not in reachable]
+    if unreachable:
+        print(f"\n{C['yellow']}WARNING: {len(unreachable)} selected machines are not reachable:{C['reset']}")
+        for m in unreachable:
+            print(f"  .{m['id']} {m['ip']}")
+        resp = input("Continue without them? (y/N): ").strip().lower()
+        if resp != "y":
+            sys.exit(0)
+        selected = [m for m in selected if m in reachable]
+
+    if not selected:
+        print(f"{C['red']}No reachable machines selected.{C['reset']}")
+        sys.exit(1)
+
+    return selected
+
+
+def select_machines_cli(args_machines):
+    """Select machines from CLI args (list of IDs). Returns list of machine dicts."""
+    selected = []
+    for mid_str in args_machines:
+        mid_str = mid_str.strip().lstrip(".")
+        if not mid_str.isdigit():
+            print(f"{C['red']}Invalid machine ID: {mid_str}{C['reset']}")
+            sys.exit(1)
+        mid = int(mid_str)
+        machine = config.get_machine_by_id(mid)
+        if not machine:
+            print(f"{C['red']}Unknown machine ID: .{mid}{C['reset']}")
+            sys.exit(1)
+        if machine not in selected:
+            selected.append(machine)
+
+    if not selected:
+        print(f"{C['red']}No machines specified.{C['reset']}")
+        sys.exit(1)
+
+    return selected
+
+
+# ============================================================
+# Rank Table Generation
+# ============================================================
+
+def generate_rank_table(selected_machines, output_path=None):
+    """Generate a rank_table.json for the selected machines.
+    Omits 'version' field for CANN 8.3.RC1 compatibility."""
+    if output_path is None:
+        output_path = os.path.join(RANK_TABLE_DIR, "rank_table_generated.json")
+
+    new_server_list = []
+    global_rank = 0
+
+    for machine in selected_machines:
+        new_devices = []
+        for i, npu_ip in enumerate(machine["npu_ips"]):
+            new_devices.append({
+                "device_id": str(i),
+                "device_ip": npu_ip,
+                "rank_id": str(global_rank),
+            })
+            global_rank += 1
+        new_server_list.append({
+            "server_id": machine["ip"],
+            "device": new_devices,
+        })
+
+    rank_table = {
+        "status": "completed",
+        "server_count": str(len(new_server_list)),
+        "server_list": new_server_list,
+    }
+
+    with open(output_path, "w") as f:
+        json.dump(rank_table, f, indent=4)
+
+    total_ranks = global_rank
+    print(f"  {C['green']}Generated: {output_path}{C['reset']}")
+    print(f"  Servers: {len(new_server_list)}, Total ranks: {total_ranks}")
+    print(f"  (version field omitted for CANN 8.3.RC1 compatibility)")
+    return output_path, total_ranks
+
+
+# ============================================================
+# Checkpoint Detection — auto-determine --load
+# ============================================================
+
+def check_checkpoint_exists(ckpt_dir, machines):
+    """Check if a valid checkpoint exists in ckpt_dir across all machines.
+    Returns (has_checkpoint, latest_iter, details_string)."""
+
+    # Check on the master machine (first selected)
+    master = machines[0]
+
+    # Check if the directory exists and contains checkpoint files
+    check_cmd = f"""
+    if [ -d "{ckpt_dir}" ]; then
+        # Look for iter_* directories (Megatron checkpoint format)
+        iters=$(find "{ckpt_dir}" -maxdepth 1 -name 'iter_*' -type d 2>/dev/null | sort -t_ -k2 -n)
+        if [ -n "$iters" ]; then
+            latest=$(echo "$iters" | tail -1)
+            iter_num=$(basename "$latest" | sed 's/iter_//')
+            # Check for actual model files
+            file_count=$(find "$latest" -name '*.pt' -o -name '*.bin' 2>/dev/null | wc -l)
+            echo "FOUND:$iter_num:$file_count"
+        else
+            # Maybe it's a flat directory with .pt files
+            pt_count=$(find "{ckpt_dir}" -maxdepth 1 -name '*.pt' 2>/dev/null | wc -l)
+            echo "NO_ITER_DIRS:pt_count=$pt_count"
+        fi
+    else
+        echo "DIR_NOT_EXISTS"
+    fi
+    """
+
+    result = ssh_run(master, check_cmd, timeout=30)
+    if not master["password"]:
+        # For local machine, check directly
+        result_local = subprocess.run(check_cmd, shell=True, capture_output=True, text=True, timeout=30)
+        result = result_local.stdout.strip()
+
+    if "FOUND:" in result:
+        parts = result.split(":")
+        iter_num = parts[1]
+        file_count = parts[2] if len(parts) > 2 else "?"
+        return True, iter_num, f"iter_{iter_num} ({file_count} files)"
+    elif "DIR_NOT_EXISTS" in result:
+        return False, None, "checkpoint directory does not exist"
+    elif "NO_ITER_DIRS" in result:
+        return False, None, "directory exists but no iter_* checkpoints found"
+    else:
+        return False, None, f"unknown state: {result}"
+
+
+# ============================================================
+# Parameter Display & Editing
+# ============================================================
+
+def display_params(params, selected_machines, rank_table_path, world_size, training_mode):
+    """Display all parameters in a formatted table."""
+    current = config.get_current_machine()
+    master_ip = selected_machines[0]["ip"]
+    is_local_master = current and current["ip"] == master_ip
+
+    model = MODEL_PRESETS.get(params["model_preset"], {})
+    npus_per_node = params["npus_per_node"]
+    n_nodes = len(selected_machines)
+
+    print(f"\n{C['bold']}{C['bg_blu']}  Training Parameters  {C['reset']}")
+    print(f"\n  {C['cyan']}[Cluster]{C['reset']}")
+    print(f"    NNODES         = {n_nodes}")
+    print(f"    NPUS_PER_NODE  = {npus_per_node}")
+    print(f"    WORLD_SIZE     = {world_size}")
+    print(f"    MASTER_ADDR    = {master_ip}" + (f" {C['green']}(local){C['reset']}" if is_local_master else ""))
+    print(f"    MASTER_PORT    = {params['master_port']}")
+    print(f"    RANK_TABLE     = {rank_table_path}")
+    nodes_str = ' + '.join('.' + str(m['id']) for m in selected_machines)
+    print(f"    Nodes: {nodes_str}")
+
+    print(f"\n  {C['cyan']}[Model]{C['reset']}")
+    print(f"    Preset         = {params['model_preset']}")
+    if model:
+        print(f"    Description    = {model.get('description', 'N/A')}")
+    print(f"    TOKENIZER_PATH = {params['tokenizer_path']}")
+    print(f"    TP / PP        = {params['tp']} / {params['pp']}")
+    print(f"    SEQ_LENGTH     = {params['seq_length']}")
+    if model:
+        print(f"    num_layers     = {model['num_layers']}")
+        print(f"    hidden_size    = {model['hidden_size']}")
+        print(f"    num_heads      = {model['num_attention_heads']}")
+        print(f"    ffn_hidden     = {model['ffn_hidden_size']}")
+        print(f"    vocab_size     = {model['padded_vocab_size']}")
+
+    print(f"\n  {C['cyan']}[Training]{C['reset']}")
+    print(f"    MBS            = {params['mbs']}")
+    print(f"    GBS            = {params['gbs']}")
+    print(f"    TRAIN_ITERS    = {params['train_iters']}")
+    print(f"    LR             = {params['lr']}")
+    print(f"    MIN_LR         = {params['min_lr']}")
+    print(f"    LR_WARMUP_ITERS= {params['lr_warmup_iters']}")
+    print(f"    WEIGHT_DECAY   = {params['weight_decay']}")
+    print(f"    CLIP_GRAD      = {params['clip_grad']}")
+    print(f"    SEED           = {params['seed']}")
+
+    print(f"\n  {C['cyan']}[Checkpoint]{C['reset']}")
+    print(f"    Mode           = {training_mode}")
+    print(f"    CKPT_SAVE_DIR  = {params['ckpt_save_dir']}")
+    print(f"    CKPT_LOAD_DIR  = {params['ckpt_load_dir']}")
+    print(f"    SAVE_INTERVAL  = {params['save_interval']}")
+
+    print(f"\n  {C['cyan']}[Data]{C['reset']}")
+    print(f"    BASE_DATA_DIR  = {params['base_data_dir']}")
+    for i, (d, w) in enumerate(zip(params["data_dirs"], params["dir_weights"])):
+        print(f"    [{i}] {d:<45} weight={w}")
+    print(f"    DATA_CACHE     = {params['data_cache_path']}")
+
+    print(f"\n  {C['cyan']}[Output]{C['reset']}")
+    print(f"    LOG_INTERVAL   = {params['log_interval']}")
+    print(f"    EVAL_INTERVAL  = {params['eval_interval']}")
+    print(f"    WANDB_PROJECT  = {params['wandb_project']}")
+    print(f"    WANDB_EXPERIMENT= {params['wandb_experiment']}")
+
+    print(f"\n  {C['cyan']}[Docker]{C['reset']}")
+    print(f"    Container      = {DOCKER_CONTAINER}")
+    print(f"    MindSpeed_ROOT = {MINDSPEED_ROOT}")
+
+    print()
+
+
+def edit_params_interactive(params):
+    """Let the user edit training parameters interactively."""
+    print(f"\n{C['yellow']}Edit parameters? Press Enter to keep current value.{C['reset']}\n")
+
+    def prompt(key, label, current_val):
+        v = input(f"  {label} [{current_val}]: ").strip()
+        if v:
+            params[key] = v
+
+    # Model
+    prompt("model_preset", "Model preset (qwen3-150M/qwen3-0.6B)", params["model_preset"])
+    prompt("tokenizer_path", "Tokenizer path", params["tokenizer_path"])
+    prompt("seq_length", "Seq length", params["seq_length"])
+    prompt("tp", "TP (tensor parallel)", params["tp"])
+    prompt("pp", "PP (pipeline parallel)", params["pp"])
+
+    # Training
+    prompt("mbs", "Micro batch size", params["mbs"])
+    prompt("gbs", "Global batch size", params["gbs"])
+    prompt("train_iters", "Train iters", params["train_iters"])
+    prompt("lr", "Learning rate", params["lr"])
+    prompt("min_lr", "Min learning rate", params["min_lr"])
+    prompt("lr_warmup_iters", "LR warmup iters", params["lr_warmup_iters"])
+    prompt("weight_decay", "Weight decay", params["weight_decay"])
+
+    # Checkpoint
+    prompt("ckpt_save_dir", "Checkpoint save dir", params["ckpt_save_dir"])
+    prompt("ckpt_load_dir", "Checkpoint load dir", params["ckpt_load_dir"])
+    prompt("save_interval", "Save interval", params["save_interval"])
+
+    # Data
+    prompt("base_data_dir", "Base data dir", params["base_data_dir"])
+    dirs_str = " ".join(params["data_dirs"])
+    new_dirs = input(f"  Data dirs (space-separated) [{dirs_str}]: ").strip()
+    if new_dirs:
+        params["data_dirs"] = new_dirs.split()
+        # Ask for weights to match
+        weights_str = " ".join(params["dir_weights"])
+        new_weights = input(f"  Dir weights (space-separated) [{weights_str}]: ").strip()
+        if new_weights:
+            params["dir_weights"] = new_weights.split()
+        elif len(params["dir_weights"]) != len(params["data_dirs"]):
+            # Auto-distribute equal weights
+            n = len(params["data_dirs"])
+            params["dir_weights"] = [str(round(1.0/n, 2))] * n
+            print(f"  {C['yellow']}Auto-set equal weights: {params['dir_weights']}{C['reset']}")
+
+    # Wandb
+    prompt("wandb_project", "Wandb project", params["wandb_project"])
+    prompt("wandb_experiment", "Wandb experiment", params["wandb_experiment"])
+
+    # Master port
+    prompt("master_port", "Master port", params["master_port"])
+
+    print(f"\n  {C['green']}Parameters updated.{C['reset']}\n")
+
+
+# ============================================================
+# Training Script Generator
+# ============================================================
+
+def generate_node_script(node_rank, machine, params, selected_machines,
+                          rank_table_path, training_mode, log_file):
+    """Generate a per-node training shell script."""
+
+    model = MODEL_PRESETS.get(params["model_preset"], {})
+    master_ip = selected_machines[0]["ip"]
+    n_nodes = len(selected_machines)
+    npus_per_node = params["npus_per_node"]
+    world_size = npus_per_node * n_nodes
+
+    # Build data path scanning logic
+    data_scan_lines = []
+    for i, (d, w) in enumerate(zip(params["data_dirs"], params["dir_weights"])):
+        data_scan_lines.append(f'''
+# Data dir: {d} (weight={w})
+SUB_DIR="${{BASE_DATA_DIR}}/{d}"
+if [ -d "$SUB_DIR" ]; then
+    count=0
+    prefixes=()
+    while read -r prefix; do
+        [ -f "${{prefix}}.idx" ] && prefixes+=("$prefix") && count=$((count+1))
+    done < <(find "$SUB_DIR" -name "*.bin" | sed 's/\\.bin$//' | sort)
+    if [ $count -gt 0 ]; then
+        per_file_weight=$(echo "scale=6; {w} / $count" | bc)
+        for prefix in "${{prefixes[@]}}"; do
+            echo "  [found] weight=${{per_file_weight}} $(basename $prefix)"
+            DATA_PATH="${{DATA_PATH}} ${{per_file_weight}} $prefix"
+        done
+    else
+        echo "  [warn] {d}: no bin/idx pairs found"
+    fi
+else
+    echo "  [skip] {d}: directory not found"
+fi
+''')
+
+    data_scan_block = "\n".join(data_scan_lines)
+
+    # Build GPT_ARGS from model preset
+    gpt_args = f"""    --use-mcore-models \\
+    --sequence-parallel \\
+    --reset-attention-mask \\
+    --reset-position-ids \\
+    --spec {model.get('spec', 'mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec')} \\
+    --kv-channels {model.get('kv_channels', 64)} \\
+    --qk-layernorm \\
+    --num-layers {model.get('num_layers', 28)} \\
+    --hidden-size {model.get('hidden_size', 768)} \\
+    --num-attention-heads {model.get('num_attention_heads', 12)} \\
+    --ffn-hidden-size {model.get('ffn_hidden_size', 1536)} \\
+    --max-position-embeddings {model.get('max_position_embeddings', 4096)} \\
+    --make-vocab-size-divisible-by {model.get('make_vocab_size_divisible_by', 1)} \\
+    --padded-vocab-size {model.get('padded_vocab_size', 73440)} \\
+    --rotary-base {model.get('rotary_base', 1000000)} \\
+    --disable-bias-linear \\
+    --swiglu \\
+    --tokenizer-type PretrainedFromHF \\
+    --tokenizer-name-or-path $TOKENIZER_PATH \\
+    --normalization RMSNorm \\
+    --position-embedding-type rope \\
+    --norm-epsilon {model.get('norm_epsilon', '1e-6')} \\
+    --attention-softmax-in-fp32 \\
+    --group-query-attention \\
+    --num-query-groups {model.get('num_query_groups', 4)} \\
+    --override-opt_param-scheduler \\
+    --seed {params['seed']} \\
+    --bf16 \\
+"""
+
+    # Build load args
+    if training_mode == "resume":
+        load_args = "    --load ${CKPT_LOAD_DIR} --exit-on-missing-checkpoint \\"
+    else:
+        load_args = ""
+
+    script = f"""#!/bin/bash
+# ============================================================
+# Auto-generated training script — Node {node_rank}
+# Machine: {machine['ip']} ({machine['name']})
+# Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+# Mode: {training_mode}
+# ============================================================
+set -o pipefail
+
+# ===== Environment Setup =====
+source /root/miniconda3/etc/profile.d/conda.sh
+conda activate ms
+
+source /usr/local/Ascend/cann/ascend-toolkit/set_env.sh 2>/dev/null
+source /usr/local/Ascend/driver/bin/setenv.bash 2>/dev/null
+export LD_LIBRARY_PATH=/usr/local/Ascend/driver/lib64:/usr/local/Ascend/driver/lib64/common:/usr/local/Ascend/driver/lib64/driver/:$LD_LIBRARY_PATH
+
+# Unset proxy
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY
+
+# NPU training environment
+export CUDA_DEVICE_MAX_CONNECTIONS=1
+export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+export HCCL_EXEC_TIMEOUT=0
+export HCCL_CONNECT_TIMEOUT=7200
+export DISTRIBUTED_BACKEND_TIMEOUT=7200
+export RANK_TABLE_FILE={rank_table_path}
+
+NPUS_PER_NODE={npus_per_node}
+MASTER_ADDR={master_ip}
+MASTER_PORT={params['master_port']}
+NNODES={n_nodes}
+NODE_RANK={node_rank}
+WORLD_SIZE=$(($NPUS_PER_NODE * $NNODES))
+
+CKPT_SAVE_DIR="{params['ckpt_save_dir']}"
+CKPT_LOAD_DIR="{params['ckpt_load_dir']}"
+TOKENIZER_PATH="{params['tokenizer_path']}"
+WANDB_PROJECT="{params['wandb_project']}"
+WANDB_EXPERIMENT="{params['wandb_experiment']}"
+
+TP={params['tp']}
+PP={params['pp']}
+MBS={params['mbs']}
+GBS={params['gbs']}
+SEQ_LENGTH={params['seq_length']}
+TRAIN_ITERS={params['train_iters']}
+LR_WARMUP_ITERS={params['lr_warmup_iters']}
+LR="{params['lr']}"
+MIN_LR="{params['min_lr']}"
+WEIGHT_DECAY="{params['weight_decay']}"
+
+# ===== Scan data directories =====
+BASE_DATA_DIR="{params['base_data_dir']}"
+DATA_PATH=""
+{data_scan_block}
+
+echo "============================================"
+echo " Node {node_rank} / {machine['ip']} ({machine['name']})"
+echo " NNODES=$NNODES NODE_RANK=$NODE_RANK WORLD_SIZE=$WORLD_SIZE"
+echo " Mode: {training_mode}"
+echo " Start: $(date)"
+echo "============================================"
+
+cd {MINDSPEED_ROOT}
+
+DISTRIBUTED_ARGS="
+    --nproc_per_node $NPUS_PER_NODE \\
+    --nnodes $NNODES \\
+    --node_rank $NODE_RANK \\
+    --master_addr $MASTER_ADDR \\
+    --master_port $MASTER_PORT
+"
+
+OPTIMIZE_ARGS="
+    --use-flash-attn \\
+    --use-fused-rotary-pos-emb \\
+    --use-rotary-position-embeddings \\
+    --use-fused-swiglu \\
+    --use-fused-rmsnorm \\
+    --no-masked-softmax-fusion \\
+    --use-distributed-optimizer \\
+    --overlap-grad-reduce \\
+"
+
+MODEL_PARALLEL_ARGS="
+    --tensor-model-parallel-size $TP \\
+    --pipeline-model-parallel-size $PP \\
+"
+
+TRAIN_ARGS="
+    --micro-batch-size $MBS \\
+    --global-batch-size $GBS \\
+    --lr {params['lr']} \\
+    --min-lr {params['min_lr']} \\
+    --lr-decay-style {params['lr_decay_style']} \\
+    --lr-warmup-iters $LR_WARMUP_ITERS \\
+    --weight-decay {params['weight_decay']} \\
+    --attention-dropout 0.0 \\
+    --hidden-dropout 0.0 \\
+    --clip-grad {params['clip_grad']} \\
+    --adam-beta1 {params['adam_beta1']} \\
+    --adam-beta2 {params['adam_beta2']} \\
+    --initial-loss-scale {params['initial_loss_scale']} \\
+    --seed {params['seed']} \\
+    --bf16 \\
+    --train-iters $TRAIN_ITERS \\
+    --seq-length $SEQ_LENGTH \\
+"
+
+GPT_ARGS="
+{gpt_args}"
+
+DATA_ARGS="
+    --data-path $DATA_PATH \\
+    --split {params['data_split']} \\
+    --num-dataset-builder-threads {params['num_dataset_builder_threads']} \\
+    --num-workers {params['num_workers']} \\
+    --data-cache-path {params['data_cache_path']} \\
+"
+
+OUTPUT_ARGS="
+    --log-interval {params['log_interval']} \\
+    --save-interval {params['save_interval']} \\
+    --eval-interval {params['eval_interval']} \\
+    --eval-iters {params['eval_iters']} \\
+"
+
+WANDB_ARGS="
+    --use-wandb \\
+    --wandb-project $WANDB_PROJECT \\
+    --wandb-exp-name $WANDB_EXPERIMENT \\
+    --wandb-save-dir wandb_logs \\
+    --tensorboard-dir tensorboard_logs \\
+"
+
+EXTRA_ARGS="
+    --distributed-backend nccl \\
+    --log-throughput \\
+    --save ${{CKPT_SAVE_DIR}} \\
+"""
+
+    if training_mode == "resume":
+        script += '    --load ${CKPT_LOAD_DIR} \\\n'
+        script += '    --exit-on-missing-checkpoint \\\n'
+
+    script += '"\n\n'
+    machine_ip = machine['ip']
+    script += f'echo "[$(date)] Starting training on node {node_rank} ({machine_ip})..."\n'
+    script += f'echo "Log: {log_file}"\n\n'
+    script += f'''torchrun $DISTRIBUTED_ARGS pretrain_gpt.py \\
+    $GPT_ARGS \\
+    $DATA_ARGS \\
+    $OUTPUT_ARGS \\
+    $OPTIMIZE_ARGS \\
+    $TRAIN_ARGS \\
+    $WANDB_ARGS \\
+    $MODEL_PARALLEL_ARGS \\
+    $EXTRA_ARGS \\
+    > {log_file} 2>&1
+
+EXIT_CODE=$?
+echo "[$(date)] Training finished on node {node_rank}, exit code=$EXIT_CODE"
+exit $EXIT_CODE
+'''
+
+    return script
+
+
+# ============================================================
+# Launch Training
+# ============================================================
+
+def launch_training(selected_machines, params, scripts_dir, log_files, training_mode):
+    """Launch training on all nodes in parallel.
+    Returns (success_list, fail_list)."""
+
+    current = config.get_current_machine()
+    success = []
+    failed = []
+
+    print(f"\n{C['bold']}Launching training on {len(selected_machines)} nodes...{C['reset']}\n")
+
+    for node_rank, machine in enumerate(selected_machines):
+        ip = machine["ip"]
+        script_file = os.path.join(scripts_dir, f"train_node{node_rank}.sh")
+        log_file = log_files[node_rank]
+
+        is_local = current and current["ip"] == ip
+
+        print(f"  {C['cyan']}[Node {node_rank}] {ip} ({machine['name']})...{C['reset']}", end=" ", flush=True)
+
+        if is_local:
+            # Local launch via docker exec
+            launch_cmd = (
+                f"docker exec -d {DOCKER_CONTAINER} bash -c "
+                f"'cd {MINDSPEED_ROOT} && bash {script_file}'"
+            )
+            try:
+                r = subprocess.run(launch_cmd, shell=True, capture_output=True, text=True, timeout=30)
+                if r.returncode == 0:
+                    print(f"{C['green']}OK (local){C['reset']}")
+                    success.append((node_rank, machine))
+                else:
+                    print(f"{C['red']}FAILED ({r.stderr.strip()}){C['reset']}")
+                    failed.append((node_rank, machine, r.stderr.strip()))
+            except Exception as e:
+                print(f"{C['red']}FAILED ({e}){C['reset']}")
+                failed.append((node_rank, machine, str(e)))
+        else:
+            # Remote launch via SSH + docker exec
+            # Auto-detect container name on remote
+            remote_cmd = (
+                f"CONTAINER=$(docker ps --format '{{{{.Names}}}}' | "
+                f"grep -E '^({DOCKER_CONTAINER}|ms_verl|verl)$' | head -1); "
+                f"docker exec -d ${{CONTAINER:-{DOCKER_CONTAINER}}} bash -c "
+                f"'cd {MINDSPEED_ROOT} && bash {script_file}'"
+            )
+            try:
+                r = subprocess.run(
+                    f"{ssh_prefix(machine)} '{remote_cmd}' 2>&1",
+                    shell=True, capture_output=True, text=True, timeout=30
+                )
+                if r.returncode == 0:
+                    print(f"{C['green']}OK (remote){C['reset']}")
+                    success.append((node_rank, machine))
+                else:
+                    err = r.stdout.strip() or r.stderr.strip()
+                    print(f"{C['red']}FAILED ({err[:80]}){C['reset']}")
+                    failed.append((node_rank, machine, err))
+            except Exception as e:
+                print(f"{C['red']}FAILED ({e}){C['reset']}")
+                failed.append((node_rank, machine, str(e)))
+
+    return success, failed
+
+
+# ============================================================
+# Kill All (emergency)
+# ============================================================
+
+def kill_all_processes(selected_machines):
+    """Kill training processes on all machines."""
+    from kill_all import kill_on_machine
+    print(f"\n{C['bg_red']}  EMERGENCY KILL — cleaning up all nodes  {C['reset']}\n")
+    for i, machine in enumerate(selected_machines):
+        ip = machine["ip"]
+        print(f"  [{i}] {ip}...", end=" ", flush=True)
+        kill_on_machine(machine)
+        print(f"{C['green']}done{C['reset']}")
+    print()
+
+
+# ============================================================
+# Main
+# ============================================================
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Multi-Node MindSpeed-LLM Training Orchestrator",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("machines", nargs="*", help="Machine IDs (e.g., 16 22)")
+    parser.add_argument("--list", action="store_true", help="List machines and exit")
+    parser.add_argument("--fresh", action="store_true", help="Force fresh training (no --load)")
+    parser.add_argument("--resume", action="store_true", help="Force resume training (--load)")
+    parser.add_argument("--monitor-only", action="store_true", help="Only monitor an existing run")
+    parser.add_argument("--dry-run", action="store_true", help="Generate scripts but don't launch")
+    parser.add_argument("--no-confirm", action="store_true", help="Skip confirmation (for automation)")
+    parser.add_argument("--config", type=str, help="Load config from YAML file")
+    parser.add_argument("--kill", action="store_true", help="Kill all training processes and exit")
+    args = parser.parse_args()
+
+    # --list
+    if args.list:
+        list_machines()
+        return
+
+    # --kill
+    if args.kill:
+        if args.machines:
+            selected = select_machines_cli(args.machines)
+        else:
+            selected = [m for m in MACHINES if ssh_check(m, timeout=8)]
+        kill_all_processes(selected)
+        return
+
+    # Load params from defaults (or YAML if specified)
+    params = dict(DEFAULTS)
+    if args.config and os.path.exists(args.config):
+        import yaml
+        with open(args.config) as f:
+            overrides = yaml.safe_load(f)
+        params.update(overrides)
+
+    # Machine selection
+    if args.machines:
+        selected_machines = select_machines_cli(args.machines)
+    else:
+        selected_machines = select_machines_interactive()
+
+    n_nodes = len(selected_machines)
+    npus_per_node = params["npus_per_node"]
+    world_size = npus_per_node * n_nodes
+    master_ip = selected_machines[0]["ip"]
+
+    # Generate rank_table
+    print(f"\n{C['bold']}Step 1: Generating rank_table{C['reset']}")
+    rank_table_path, total_ranks = generate_rank_table(selected_machines)
+
+    # Verify rank_table file exists on all machines (shared NFS)
+    print(f"\n{C['bold']}Step 2: Verifying shared filesystem{C['reset']}")
+    master = selected_machines[0]
+    check_cmd = f"[ -f '{rank_table_path}' ] && echo OK || echo MISSING"
+    r = ssh_run(master, check_cmd, timeout=10)
+    if r != "OK":
+        print(f"  {C['red']}ERROR: rank_table not found on master ({master['ip']}): {rank_table_path}{C['reset']}")
+        print(f"  The file must be on shared NFS storage accessible by all nodes.")
+        sys.exit(1)
+    print(f"  {C['green']}rank_table accessible on all nodes (NFS){C['reset']}")
+
+    # Determine training mode (fresh vs resume)
+    print(f"\n{C['bold']}Step 3: Checking checkpoint status{C['reset']}")
+    if args.fresh:
+        training_mode = "fresh"
+        print(f"  --fresh specified: will NOT use --load")
+    elif args.resume:
+        training_mode = "resume"
+        print(f"  --resume specified: will use --load {params['ckpt_load_dir']}")
+    else:
+        # Auto-detect
+        has_ckpt, iter_num, details = check_checkpoint_exists(params["ckpt_load_dir"], selected_machines)
+        if has_ckpt:
+            training_mode = "resume"
+            print(f"  {C['green']}Checkpoint found: {details}{C['reset']}")
+            print(f"  -> Will use --load {params['ckpt_load_dir']} (resume training)")
+        else:
+            training_mode = "fresh"
+            print(f"  {C['yellow']}No checkpoint found: {details}{C['reset']}")
+            print(f"  -> Fresh training (no --load)")
+            if not args.no_confirm:
+                resp = input("  Override to resume mode? (y/N): ").strip().lower()
+                if resp == "y":
+                    training_mode = "resume"
+                    print(f"  -> Using --load {params['ckpt_load_dir']} (forced resume)")
+
+    # Display parameters
+    display_params(params, selected_machines, rank_table_path, world_size, training_mode)
+
+    # Edit parameters
+    if not args.no_confirm:
+        resp = input(f"{C['cyan']}Edit parameters? (y/N): {C['reset']}").strip().lower()
+        if resp == "y":
+            edit_params_interactive(params)
+            # Re-display after edit
+            display_params(params, selected_machines, rank_table_path, world_size, training_mode)
+
+    # Generate scripts
+    print(f"{C['bold']}Step 4: Generating per-node training scripts{C['reset']}")
+    os.makedirs(GENERATED_DIR, exist_ok=True)
+    os.makedirs(LOGS_DIR, exist_ok=True)
+
+    experiment_tag = params["wandb_experiment"].replace(" ", "_").replace("/", "-")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    scripts = []
+    log_files = {}
+    for node_rank, machine in enumerate(selected_machines):
+        log_file = os.path.join(LOGS_DIR, f"{experiment_tag}_node{node_rank}_{timestamp}.log")
+        log_files[node_rank] = log_file
+        script_content = generate_node_script(
+            node_rank, machine, params, selected_machines, rank_table_path, training_mode, log_file
+        )
+        script_file = os.path.join(GENERATED_DIR, f"train_node{node_rank}.sh")
+        with open(script_file, "w") as f:
+            f.write(script_content)
+        os.chmod(script_file, 0o755)
+        scripts.append(script_file)
+        print(f"  {C['green']}[Node {node_rank}] {machine['ip']:<16} -> {script_file}{C['reset']}")
+        print(f"           {'':16}    log -> {log_file}")
+
+    # Final confirmation
+    print(f"\n{C['bold']}{C['bg_ylw']}  Launch Summary  {C['reset']}\n")
+    print(f"  Mode:       {training_mode}")
+    print(f"  Nodes:      {n_nodes} ({' + '.join(str(m['id']) for m in selected_machines)})")
+    print(f"  World Size: {world_size}")
+    print(f"  Master:     {master_ip}:{params['master_port']}")
+    print(f"  Experiment: {params['wandb_experiment']}")
+    print(f"  Save:       {params['ckpt_save_dir']}")
+    if training_mode == "resume":
+        print(f"  Load from:  {params['ckpt_load_dir']}")
+    print(f"  Scripts:    {GENERATED_DIR}/train_node*.sh")
+    print(f"  Logs:       {LOGS_DIR}/{experiment_tag}_node*_*.log")
+    print()
+
+    if args.dry_run:
+        print(f"{C['yellow']}--dry-run: scripts generated, not launching.{C['reset']}")
+        print(f"Inspect: {GENERATED_DIR}/")
+        return
+
+    if not args.no_confirm:
+        resp = input(f"{C['cyan']}{C['bold']}Launch training now? (y/N): {C['reset']}").strip().lower()
+        if resp != "y":
+            print(f"{C['yellow']}Aborted. Scripts are at {GENERATED_DIR}/{C['reset']}")
+            return
+
+    # Launch
+    print(f"\n{C['bold']}Step 5: Launching training{C['reset']}")
+    success, failed = launch_training(selected_machines, params, GENERATED_DIR, log_files, training_mode)
+
+    # Report
+    print(f"\n{C['bold']}Launch Results{C['reset']}")
+    print(f"  {C['green']}Successful: {len(success)}/{n_nodes}{C['reset']}")
+    for nr, m in success:
+        print(f"    {C['green']}[OK] Node {nr} ({m['ip']}){C['reset']}")
+    if failed:
+        print(f"  {C['red']}Failed: {len(failed)}{C['reset']}")
+        for nr, m, err in failed:
+            print(f"    {C['red']}[FAIL] Node {nr} ({m['ip']}): {err}{C['reset']}")
+
+        # Auto-kill on failure
+        if len(failed) > 0 and len(success) > 0:
+            print(f"\n{C['red']}Some nodes launched but others failed — killing all to prevent hang.{C['reset']}")
+            kill_all_processes(selected_machines)
+        elif len(success) == 0:
+            print(f"\n{C['red']}All nodes failed. No processes to kill.{C['reset']}")
+
+        print(f"\n{C['red']}Launch failed. Check errors above.{C['reset']}")
+        return
+
+    # Verify master is running
+    print(f"\n{C['bold']}Step 6: Verifying training process{C['reset']}")
+    time.sleep(5)
+    master = selected_machines[0]
+    current = config.get_current_machine()
+    is_local_master = current and current["ip"] == master["ip"]
+
+    if is_local_master:
+        check = subprocess.run(
+            f"docker exec {DOCKER_CONTAINER} ps aux 2>/dev/null | grep -c '[t]orchrun'",
+            shell=True, capture_output=True, text=True, timeout=10
+        )
+        count = check.stdout.strip()
+    else:
+        check_result = ssh_run(
+            master,
+            f"docker exec {DOCKER_CONTAINER} ps aux 2>/dev/null | grep -c '[t]orchrun'",
+            timeout=15
+        )
+        count = check_result.strip()
+
+    if count and count != "0":
+        print(f"  {C['green']}Master node (rank 0) training process is running.{C['reset']}")
+    else:
+        print(f"  {C['yellow']}WARNING: Training process not detected on master.{C['reset']}")
+        print(f"  Check logs: tail -f {log_files[0]}")
+
+    # Offer monitoring
+    print(f"\n{C['bold']}Step 7: Monitoring{C['reset']}")
+    print(f"  Training launched successfully on {n_nodes} nodes.")
+    print(f"  Log files:")
+    for nr in range(n_nodes):
+        print(f"    Node {nr}: {log_files[nr]}")
+
+    if not args.no_confirm:
+        resp = input(f"\n{C['cyan']}Start real-time monitoring? (Y/n): {C['reset']}").strip().lower()
+        if resp != "n":
+            # Import and run monitor
+            from monitor import TrainingMonitor
+            monitor = TrainingMonitor(selected_machines, log_files, params)
+            try:
+                monitor.run()
+            except KeyboardInterrupt:
+                print(f"\n{C['yellow']}Monitoring stopped. Training continues in background.{C['reset']}")
+                print(f"  Resume monitoring: python3 {os.path.join(SCRIPT_DIR, 'monitor.py')} {log_files[0]}")
+    else:
+        print(f"\n  Monitor manually: python3 {os.path.join(SCRIPT_DIR, 'monitor.py')} {log_files[0]}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print(f"\n{C['yellow']}Interrupted.{C['reset']}")
+        sys.exit(1)

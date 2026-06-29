@@ -344,6 +344,7 @@ def display_params(params, selected_machines, rank_table_path, world_size, train
     print(f"    Preset         = {params['model_preset']}")
     if model:
         print(f"    Description    = {model.get('description', 'N/A')}")
+        print(f"    Source file    = {model.get('source_file', 'N/A')}")
     print(f"    TOKENIZER_PATH = {params['tokenizer_path']}")
     print(f"    TP / PP        = {params['tp']} / {params['pp']}")
     print(f"    SEQ_LENGTH     = {params['seq_length']}")
@@ -355,12 +356,18 @@ def display_params(params, selected_machines, rank_table_path, world_size, train
         print(f"    vocab_size     = {model['padded_vocab_size']}")
 
     print(f"\n  {C['cyan']}[Training]{C['reset']}")
+    print(f"    Template       = {params.get('training_template', 'N/A')}")
+    print(f"    LR Scheduler   = {params.get('lr_scheduler', 'N/A')} ({params.get('lr_decay_style', 'cosine')})")
     print(f"    MBS            = {params['mbs']}")
     print(f"    GBS            = {params['gbs']}")
-    print(f"    TRAIN_ITERS    = {params['train_iters']}")
+    train_iters_val = int(params.get('train_iters', 300000))
+    print(f"    TRAIN_ITERS    = {train_iters_val:,}")
+    tpi = tokens_per_iter(params)
+    print(f"    TOKENS/ITER    = {tpi:,} (GBS*seq)")
+    print(f"    TOTAL TOKENS   = {iters_to_tokens(train_iters_val, params):.1f}B")
     print(f"    LR             = {params['lr']}")
     print(f"    MIN_LR         = {params['min_lr']}")
-    print(f"    LR_WARMUP_ITERS= {params['lr_warmup_iters']}")
+    print(f"    LR_WARMUP_ITERS= {params.get('lr_warmup_iters', 3000):,}")
     print(f"    WEIGHT_DECAY   = {params['weight_decay']}")
     print(f"    CLIP_GRAD      = {params['clip_grad']}")
     print(f"    SEED           = {params['seed']}")
@@ -390,61 +397,228 @@ def display_params(params, selected_machines, rank_table_path, world_size, train
     print()
 
 
-def edit_params_interactive(params):
-    """Let the user edit training parameters interactively."""
-    print(f"\n{C['yellow']}Edit parameters? Press Enter to keep current value.{C['reset']}\n")
+def edit_params_interactive(params, selected_machines, world_size, args):
+    """Full interactive setup wizard — step-by-step template/target/data/review.
+    Replaces the old simple prompt-based editor."""
 
-    def prompt(key, label, current_val):
-        v = input(f"  {label} [{current_val}]: ").strip()
-        if v:
-            params[key] = v
+    print(f"\n{C['bold']}{C['bg_blu']}  Interactive Setup Wizard  {C['reset']}")
+    print(f"  Follow each step to configure training. Press Enter to keep current value.\n")
 
-    # Model
-    prompt("model_preset", "Model preset (qwen3-150M/qwen3-0.6B)", params["model_preset"])
-    prompt("tokenizer_path", "Tokenizer path", params["tokenizer_path"])
-    prompt("seq_length", "Seq length", params["seq_length"])
-    prompt("tp", "TP (tensor parallel)", params["tp"])
-    prompt("pp", "PP (pipeline parallel)", params["pp"])
+    # ---- Step 1: Model template ----
+    print(f"{C['bold']}── Step 1: Model Architecture ──{C['reset']}\n")
+    model_names = list(MODEL_TEMPLATES.keys())
+    for i, name in enumerate(model_names):
+        t = MODEL_TEMPLATES[name]
+        params_str = f"{t['num_layers']}L/{t['hidden_size']}H/{t['num_attention_heads']}H/{t['num_query_groups']}GQA"
+        marker = f" {C['green']}<- current{C['reset']}" if name == params.get("model_preset") else ""
+        from templates.models import estimate_param_count
+        pm = estimate_param_count(t)
+        print(f"  [{i}] {name:<16} {t['description']}")
+        print(f"      {params_str}  vocab={t['padded_vocab_size']}  ffn={t['ffn_hidden_size']}  ~{pm:.0f}M params{marker}")
+        print(f"      source: {t.get('source_file', 'N/A')}")
+    print()
+    v = input(f"  Select model [{params.get('model_preset', model_names[0])}]: ").strip()
+    if v:
+        if v.isdigit() and int(v) < len(model_names):
+            params["model_preset"] = model_names[int(v)]
+        elif v in MODEL_TEMPLATES:
+            params["model_preset"] = v
+        else:
+            print(f"  {C['yellow']}Unknown model, keeping {params['model_preset']}{C['reset']}")
+    t = MODEL_TEMPLATES[params["model_preset"]]
+    print(f"  {C['green']}Selected: {params['model_preset']} — {t['description']}{C['reset']}")
+    # Show source file for reference
+    print(f"  Source: {t.get('source_file', 'N/A')}")
 
-    # Training
-    prompt("mbs", "Micro batch size", params["mbs"])
-    prompt("gbs", "Global batch size", params["gbs"])
-    prompt("train_iters", "Train iters", params["train_iters"])
-    prompt("lr", "Learning rate", params["lr"])
-    prompt("min_lr", "Min learning rate", params["min_lr"])
-    prompt("lr_warmup_iters", "LR warmup iters", params["lr_warmup_iters"])
-    prompt("weight_decay", "Weight decay", params["weight_decay"])
+    # Tokenizer path
+    v = input(f"  Tokenizer path [{params.get('tokenizer_path', '')}]: ").strip()
+    if v:
+        params["tokenizer_path"] = v
 
-    # Checkpoint
-    prompt("ckpt_save_dir", "Checkpoint save dir", params["ckpt_save_dir"])
-    prompt("ckpt_load_dir", "Checkpoint load dir", params["ckpt_load_dir"])
-    prompt("save_interval", "Save interval", params["save_interval"])
+    # Seq length
+    v = input(f"  Seq length [{params.get('seq_length', 4096)}]: ").strip()
+    if v:
+        params["seq_length"] = int(v)
 
-    # Data
-    prompt("base_data_dir", "Base data dir", params["base_data_dir"])
-    dirs_str = " ".join(params["data_dirs"])
-    new_dirs = input(f"  Data dirs (space-separated) [{dirs_str}]: ").strip()
-    if new_dirs:
-        params["data_dirs"] = new_dirs.split()
-        # Ask for weights to match
-        weights_str = " ".join(params["dir_weights"])
-        new_weights = input(f"  Dir weights (space-separated) [{weights_str}]: ").strip()
-        if new_weights:
-            params["dir_weights"] = new_weights.split()
-        elif len(params["dir_weights"]) != len(params["data_dirs"]):
-            # Auto-distribute equal weights
+    # TP / PP
+    v = input(f"  TP (tensor parallel) [{params.get('tp', 1)}]: ").strip()
+    if v:
+        params["tp"] = int(v)
+    v = input(f"  PP (pipeline parallel) [{params.get('pp', 1)}]: ").strip()
+    if v:
+        params["pp"] = int(v)
+
+    # ---- Step 2: Training template ----
+    print(f"\n{C['bold']}── Step 2: Training Parameters ──{C['reset']}\n")
+    train_names = list(TRAINING_TEMPLATES.keys())
+    for i, name in enumerate(train_names):
+        t = TRAINING_TEMPLATES[name]
+        marker = f" {C['green']}<- current{C['reset']}" if name == params.get("training_template") else ""
+        print(f"  [{i}] {name:<24} {t['description']}")
+        print(f"      mbs={t['mbs']} gbs={t['gbs']} lr={t['lr']} decay={t['lr_decay_style']} warmup={t['lr_warmup_iters']}{marker}")
+        print(f"      source: {t.get('source_ref', 'N/A')}")
+    print()
+    v = input(f"  Select training template [{params.get('training_template', train_names[0])}]: ").strip()
+    if v:
+        if v.isdigit() and int(v) < len(train_names):
+            chosen = train_names[int(v)]
+        elif v in TRAINING_TEMPLATES:
+            chosen = v
+        else:
+            chosen = None
+            print(f"  {C['yellow']}Unknown template, keeping current{C['reset']}")
+        if chosen:
+            params["training_template"] = chosen
+            t = TRAINING_TEMPLATES[chosen]
+            for k, val in t.items():
+                if k not in ("description", "source_ref"):
+                    params[k] = val
+            print(f"  {C['green']}Selected: {chosen} — {t['description']}{C['reset']}")
+
+    # ---- Step 3: LR scheduler ----
+    print(f"\n{C['bold']}── Step 3: LR Scheduler ──{C['reset']}\n")
+    lr_names = list(LR_SCHEDULERS.keys())
+    for i, name in enumerate(lr_names):
+        s = LR_SCHEDULERS[name]
+        marker = f" {C['green']}<- current{C['reset']}" if name == params.get("lr_scheduler") else ""
+        print(f"  [{i}] {name:<24} {s['description']}")
+        print(f"      style={s['lr_decay_style']}  warmup_ratio={s['warmup_ratio']}  decay_ratio={s['decay_ratio']}{marker}")
+        print(f"      {s['notes']}")
+    print()
+    v = input(f"  Select LR scheduler [{params.get('lr_scheduler', lr_names[0])}]: ").strip()
+    if v:
+        if v.isdigit() and int(v) < len(lr_names):
+            chosen = lr_names[int(v)]
+        elif v in LR_SCHEDULERS:
+            chosen = v
+        else:
+            chosen = None
+            print(f"  {C['yellow']}Unknown scheduler, keeping current{C['reset']}")
+        if chosen:
+            params["lr_scheduler"] = chosen
+            s = LR_SCHEDULERS[chosen]
+            params["lr_decay_style"] = s["lr_decay_style"]
+            print(f"  {C['green']}Selected: {chosen} — {s['description']}{C['reset']}")
+
+    # LR / min_lr override
+    v = input(f"  Learning rate [{params.get('lr', '5e-4')}]: ").strip()
+    if v:
+        params["lr"] = v
+    v = input(f"  Min learning rate [{params.get('min_lr', '5e-5')}]: ").strip()
+    if v:
+        params["min_lr"] = v
+
+    # MBS / GBS
+    v = input(f"  Micro batch size (MBS) [{params.get('mbs', 13)}]: ").strip()
+    if v:
+        params["mbs"] = int(v)
+    v = input(f"  Global batch size (GBS) [{params.get('gbs', 1664)}]: ").strip()
+    if v:
+        params["gbs"] = int(v)
+    # Show DP calculation
+    tp = int(params.get("tp", 1))
+    pp = int(params.get("pp", 1))
+    dp = world_size // (tp * pp)
+    print(f"  {C['cyan']}  -> DP = world_size({world_size}) / TP*PP({tp}*{pp}) = {dp}{C['reset']}")
+    print(f"  {C['cyan']}  -> Expected GBS = MBS * DP = {int(params.get('mbs', 13))} * {dp} = {int(params.get('mbs', 13)) * dp}{C['reset']}")
+    if int(params.get("gbs", 0)) != int(params.get("mbs", 13)) * dp:
+        fix = input(f"  {C['yellow']}  GBS mismatch! Set GBS={int(params.get('mbs', 13)) * dp}? (Y/n): {C['reset']}").strip().lower()
+        if fix != "n":
+            params["gbs"] = int(params.get("mbs", 13)) * dp
+            print(f"  {C['green']}  GBS updated to {params['gbs']}{C['reset']}")
+
+    # ---- Step 4: Training target ----
+    print(f"\n{C['bold']}── Step 4: Training Target ──{C['reset']}\n")
+    tpi = tokens_per_iter(params)
+    print(f"  tokens_per_iter = GBS({params['gbs']}) * seq({params['seq_length']}) = {tpi:,}")
+    print(f"  Current train_iters = {params.get('train_iters', 300000):,} = {iters_to_tokens(params.get('train_iters', 300000), params):.1f}B tokens")
+    print()
+    v = input(f"  Target tokens in B (e.g. 30 for 30B, Enter for manual iters): ").strip()
+    if v:
+        target_tokens_b = float(v)
+        params["target_tokens_b"] = target_tokens_b
+        sched = LR_SCHEDULERS.get(params.get("lr_scheduler", "cosine-default"), {})
+        from calculator import calc_warmup, calc_save_interval, calc_eval_interval
+        params["train_iters"] = int(target_tokens_b * 1e9 / tpi)
+        params["lr_warmup_iters"] = calc_warmup(params["train_iters"], sched)
+        print(f"  {C['green']}  train_iters = {target_tokens_b}B / {tpi/1e9:.4f}B = {params['train_iters']:,}{C['reset']}")
+        print(f"  {C['green']}  lr_warmup_iters = {params['lr_warmup_iters']:,} ({sched.get('warmup_ratio', 0.01)*100:.0f}% of train_iters){C['reset']}")
+        print(f"  {C['green']}  Total tokens = {iters_to_tokens(params['train_iters'], params):.1f}B{C['reset']}")
+        # Save interval
+        v2 = input(f"  Save checkpoint every X B tokens (e.g. 5, Enter for default {params.get('save_interval', 5000)}): ").strip()
+        if v2:
+            params["save_interval"] = calc_save_interval(float(v2), params)
+            print(f"  {C['green']}  save_interval = {params['save_interval']:,} (every {v2}B tokens){C['reset']}")
+        # Eval interval
+        v2 = input(f"  Evaluate every X B tokens (Enter for default {params.get('eval_interval', 10000)}): ").strip()
+        if v2:
+            params["eval_interval"] = calc_eval_interval(float(v2), params)
+    else:
+        v2 = input(f"  train_iters [{params.get('train_iters', 300000)}]: ").strip()
+        if v2:
+            params["train_iters"] = int(v2)
+        v2 = input(f"  lr_warmup_iters [{params.get('lr_warmup_iters', 3000)}]: ").strip()
+        if v2:
+            params["lr_warmup_iters"] = int(v2)
+        v2 = input(f"  save_interval [{params.get('save_interval', 5000)}]: ").strip()
+        if v2:
+            params["save_interval"] = int(v2)
+
+    # ---- Step 5: Data configuration ----
+    print(f"\n{C['bold']}── Step 5: Data Configuration ──{C['reset']}\n")
+    data_info = inspect_data_dirs(params)
+    display_inspection(data_info)
+
+    if data_info["total_tokens_b"] > 0:
+        target = params.get("train_iters", 300000) * tpi / 1e9
+        ok, epochs, msg = check_data_sufficiency(data_info, target)
+        color = C["green"] if ok else C["yellow"]
+        print(f"\n  {color}{msg}{C['reset']}")
+
+    v = input(f"\n  Base data dir [{params.get('base_data_dir', '')}]: ").strip()
+    if v:
+        params["base_data_dir"] = v
+        # Re-inspect with new base dir
+        data_info = inspect_data_dirs(params)
+        display_inspection(data_info)
+
+    dirs_str = " ".join(params.get("data_dirs", []))
+    v = input(f"  Data dirs (space-separated) [{dirs_str}]: ").strip()
+    if v:
+        params["data_dirs"] = v.split()
+        weights_str = " ".join(params.get("dir_weights", []))
+        v2 = input(f"  Dir weights (space-separated) [{weights_str}]: ").strip()
+        if v2:
+            params["dir_weights"] = v2.split()
+        elif len(params.get("dir_weights", [])) != len(params["data_dirs"]):
             n = len(params["data_dirs"])
             params["dir_weights"] = [str(round(1.0/n, 2))] * n
-            print(f"  {C['yellow']}Auto-set equal weights: {params['dir_weights']}{C['reset']}")
+        # Re-inspect
+        data_info = inspect_data_dirs(params)
+        display_inspection(data_info)
 
-    # Wandb
-    prompt("wandb_project", "Wandb project", params["wandb_project"])
-    prompt("wandb_experiment", "Wandb experiment", params["wandb_experiment"])
+    # ---- Step 6: Checkpoint ----
+    print(f"\n{C['bold']}── Step 6: Checkpoint ──{C['reset']}\n")
+    v = input(f"  Checkpoint save dir [{params.get('ckpt_save_dir', '')}]: ").strip()
+    if v:
+        params["ckpt_save_dir"] = v
+    v = input(f"  Checkpoint load dir [{params.get('ckpt_load_dir', '')}]: ").strip()
+    if v:
+        params["ckpt_load_dir"] = v
 
-    # Master port
-    prompt("master_port", "Master port", params["master_port"])
+    # ---- Step 7: Wandb / experiment ----
+    print(f"\n{C['bold']}── Step 7: Experiment ──{C['reset']}\n")
+    v = input(f"  Wandb project [{params.get('wandb_project', '')}]: ").strip()
+    if v:
+        params["wandb_project"] = v
+    v = input(f"  Wandb experiment name [{params.get('wandb_experiment', '')}]: ").strip()
+    if v:
+        params["wandb_experiment"] = v
+    v = input(f"  Master port [{params.get('master_port', 26011)}]: ").strip()
+    if v:
+        params["master_port"] = int(v)
 
-    print(f"\n  {C['green']}Parameters updated.{C['reset']}\n")
+    print(f"\n  {C['green']}Configuration complete. Review below.{C['reset']}\n")
 
 
 # ============================================================
@@ -975,7 +1149,13 @@ def main():
                     print(f"  -> Using --load {params['ckpt_load_dir']} (forced resume)")
 
     # ============================================================
-    # Step 4: Data inspection
+    # Interactive wizard (if not --no-confirm)
+    # ============================================================
+    if not args.no_confirm:
+        edit_params_interactive(params, selected_machines, world_size, args)
+
+    # ============================================================
+    # Step 4: Data inspection (final, with params from wizard/CLI)
     # ============================================================
     print(f"\n{C['bold']}Step 4: Inspecting data directories{C['reset']}")
     data_info = inspect_data_dirs(params)
@@ -1010,8 +1190,7 @@ def main():
             print(f"  {C['yellow']}{msg}{C['reset']}")
     else:
         train_iters_val = params.get("train_iters", 300000)
-        print(f"\n{C['bold']}Step 5: Using manual train_iters={train_iters_val}{C['reset']}")
-        print(f"  Total tokens = {iters_to_tokens(train_iters_val, params):.1f}B")
+        print(f"\n{C['bold']}Step 5: Using train_iters={train_iters_val:,} ({iters_to_tokens(train_iters_val, params):.1f}B tokens){C['reset']}")
 
     # ============================================================
     # Step 6: Validation
@@ -1051,16 +1230,8 @@ def main():
     archive_path = save_config_archive(params, selected_machines, target_tokens_b, data_info, training_mode)
     print(f"  {C['green']}Saved: {archive_path}{C['reset']}")
 
-    # Display parameters
+    # Display parameters (final review)
     display_params(params, selected_machines, rank_table_path, world_size, training_mode)
-
-    # Edit parameters
-    if not args.no_confirm:
-        resp = input(f"{C['cyan']}Edit parameters? (y/N): {C['reset']}").strip().lower()
-        if resp == "y":
-            edit_params_interactive(params)
-            # Re-display after edit
-            display_params(params, selected_machines, rank_table_path, world_size, training_mode)
 
     # Generate scripts
     print(f"\n{C['bold']}Step 8: Generating per-node training scripts{C['reset']}")

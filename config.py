@@ -32,7 +32,7 @@ MACHINES = [
         "ip": "110.129.0.5",
         "name": "gpu-server-05",
         "board": "IT21HMDA6_N0",
-        "password": "tzd@123",
+        "password": None,  # SSH key auth
         "npu_ips": [f"192.168.10.{50+i}" for i in range(8)],
         "iface": "enp189s0f0",
     },
@@ -50,7 +50,7 @@ MACHINES = [
         "ip": "110.129.0.12",
         "name": "gpu-server-07",
         "board": "IT21HMDA6_N0",
-        "password": "tzd@123",
+        "password": None,  # SSH key auth
         "npu_ips": [f"192.168.10.{70+i}" for i in range(8)],
         "iface": "enp189s0f0",
     },
@@ -59,7 +59,7 @@ MACHINES = [
         "ip": "110.129.0.14",
         "name": "gpu-server-08",
         "board": "IT21HMDA6_N0",
-        "password": "tzd@123",
+        "password": None,  # SSH key auth
         "npu_ips": [f"192.168.10.{80+i}" for i in range(8)],
         "iface": "enp189s0f0",
     },

@@ -4,14 +4,14 @@
 
 # Model
 model_preset: qwen3-150M          # or qwen3-0.6B
-tokenizer_path: /mnt/models/MiniCPM
+tokenizer_path: /mnt/models/MODELS/MiniCPM
 seq_length: 4096
 
 # Training
 tp: 1
 pp: 1
 mbs: 13
-gbs: 1664
+gbs: 832
 train_iters: 300000
 lr: "5e-4"
 min_lr: "5e-5"
@@ -19,17 +19,14 @@ lr_warmup_iters: 3000
 weight_decay: "1e-4"
 
 # Checkpoint
-ckpt_save_dir: /mnt/models/0627
-ckpt_load_dir: /mnt/models/0627
+ckpt_save_dir: /mnt/models/TRAIN_RES/0627
+ckpt_load_dir: /mnt/models/TRAIN_RES/0627
 save_interval: 5000
 
 # Data
 base_data_dir: /mnt/models/DATA_BIN
 data_dirs:
   - CPM/Fineweb-Edu-Chinese
-  - CPM/Ultra-FineWeb-L3
-  - CPM/fineweb-edu-merged
-  - CPM/dclm-edu
 dir_weights:
   - "0.30"
   - "0.20"

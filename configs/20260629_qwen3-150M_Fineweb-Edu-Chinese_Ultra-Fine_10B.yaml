@@ -1,0 +1,66 @@
+_meta:
+  created: '2026-06-29 04:39:16'
+  training_mode: fresh
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 10.0
+  total_data_tokens_b: 0.0
+  total_data_size_gb: 0.0
+model_preset: qwen3-150M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/pretrain_qwen3_0point6b_4K_ptd_new-150M-05.sh
+training_template: pretrain-wsd
+lr_scheduler: cosine-default
+tokenizer_path: /mnt/models/MiniCPM
+seq_length: 4096
+tp: 1
+pp: 1
+mbs: 13
+gbs: 832
+lr: 6e-4
+min_lr: 6e-5
+lr_decay_style: WSD
+lr_warmup_iters: 500
+weight_decay: 1e-4
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+train_iters: 2934
+ckpt_save_dir: /mnt/models/0627
+ckpt_load_dir: /mnt/models/0627
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- CPM/Fineweb-Edu-Chinese
+- CPM/Ultra-FineWeb-L3
+- CPM/fineweb-edu-merged
+- CPM/dclm-edu
+dir_weights:
+- '0.30'
+- '0.20'
+- '0.20'
+- '0.30'
+data_cache_path: /mnt/models/dataset_cache_final
+log_interval: 10
+save_interval: 586
+eval_interval: 586
+eval_iters: 0
+wandb_project: '0521'
+wandb_experiment: cpm-mini-150M-cleaned_data
+master_port: 26011
+npus_per_node: 8
+data_split: 100,0,0
+num_dataset_builder_threads: 32
+num_workers: 16
+target_tokens_b: 10.0
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

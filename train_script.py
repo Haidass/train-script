@@ -37,7 +37,14 @@ sys.path.insert(0, SCRIPT_DIR)
 
 import config
 from config import MACHINES, DOCKER_CONTAINER, MINDSPEED_ROOT, LOGS_DIR, \
-    GENERATED_DIR, RANK_TABLE_DIR, SSH_OPTS, MODEL_PRESETS, DEFAULTS
+    GENERATED_DIR, RANK_TABLE_DIR, SSH_OPTS, MODEL_PRESETS, DEFAULTS, CONFIGS_DIR
+
+from templates.models import MODEL_TEMPLATES, list_templates as list_model_templates
+from templates.training import TRAINING_TEMPLATES, list_templates as list_training_templates
+from templates.lr_schedulers import LR_SCHEDULERS, list_templates as list_lr_templates
+from validators import run_all as run_validations, format_results as format_validation
+from calculator import apply_target_tokens, display_calculations, tokens_per_iter, iters_to_tokens
+from data_inspector import inspect_data_dirs, display_inspection, check_data_sufficiency
 
 # ANSI colors
 C = {
@@ -773,6 +780,65 @@ def kill_all_processes(selected_machines):
 
 
 # ============================================================
+# Config Archival — save YAML with date/model/data info
+# ============================================================
+
+def save_config_archive(params, selected_machines, target_tokens_b, data_info, training_mode):
+    """Save the current configuration as a YAML file in configs/.
+    Filename includes date, model name, data summary, and target tokens."""
+    date_str = datetime.now().strftime("%Y%m%d")
+    model_name = params.get("model_preset", "unknown").replace("/", "-")
+    
+    # Summarize data dirs for filename
+    data_summary = "_".join(os.path.basename(d) for d in params.get("data_dirs", ["unknown"])[:2])
+    data_summary = data_summary.replace("/", "-").replace(" ", "")[:30]
+    
+    target_str = f"{int(target_tokens_b)}B" if target_tokens_b > 0 else f"{params.get('train_iters', 0)}it"
+    
+    filename = f"{date_str}_{model_name}_{data_summary}_{target_str}.yaml"
+    filepath = os.path.join(CONFIGS_DIR, filename)
+    os.makedirs(CONFIGS_DIR, exist_ok=True)
+
+    # Build the archive dict
+    archive = {}
+    # Metadata
+    archive["_meta"] = {
+        "created": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "training_mode": training_mode,
+        "nodes": [m["ip"] for m in selected_machines],
+        "world_size": len(selected_machines) * params.get("npus_per_node", 8),
+        "target_tokens_b": target_tokens_b,
+        "total_data_tokens_b": round(data_info.get("total_tokens_b", 0), 2),
+        "total_data_size_gb": round(data_info.get("total_size_gb", 0), 2),
+    }
+    
+    # Templates
+    archive["model_preset"] = params.get("model_preset")
+    archive["model_source_file"] = params.get("model_source_file", "")
+    archive["training_template"] = params.get("training_template", "")
+    archive["lr_scheduler"] = params.get("lr_scheduler", "")
+    
+    # All training params
+    for k, v in params.items():
+        if k.startswith("_"):
+            continue
+        archive[k] = v
+
+    # Write YAML
+    try:
+        import yaml
+        with open(filepath, "w") as f:
+            yaml.dump(archive, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    except ImportError:
+        # Fallback: write as simple key-value
+        with open(filepath, "w") as f:
+            for k, v in archive.items():
+                f.write(f"{k}: {v}\n")
+
+    return filepath
+
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -783,6 +849,7 @@ def main():
     )
     parser.add_argument("machines", nargs="*", help="Machine IDs (e.g., 16 22)")
     parser.add_argument("--list", action="store_true", help="List machines and exit")
+    parser.add_argument("--list-templates", action="store_true", help="List all templates (model/training/LR) and exit")
     parser.add_argument("--fresh", action="store_true", help="Force fresh training (no --load)")
     parser.add_argument("--resume", action="store_true", help="Force resume training (--load)")
     parser.add_argument("--monitor-only", action="store_true", help="Only monitor an existing run")
@@ -790,11 +857,24 @@ def main():
     parser.add_argument("--no-confirm", action="store_true", help="Skip confirmation (for automation)")
     parser.add_argument("--config", type=str, help="Load config from YAML file")
     parser.add_argument("--kill", action="store_true", help="Kill all training processes and exit")
+    parser.add_argument("--model-preset", type=str, help=f"Model template (default: {config.DEFAULT_MODEL_TEMPLATE})")
+    parser.add_argument("--training-template", type=str, help=f"Training template (default: {config.DEFAULT_TRAINING_TEMPLATE})")
+    parser.add_argument("--lr-scheduler", type=str, help=f"LR scheduler template (default: {config.DEFAULT_LR_SCHEDULER})")
+    parser.add_argument("--target-tokens", type=float, help="Target training tokens in billions (e.g., 30 for 30B). Auto-calculates train_iters, warmup, save_interval")
+    parser.add_argument("--save-every", type=float, help="Save checkpoint every X billion tokens (e.g., 5 for every 5B)")
+    parser.add_argument("--eval-every", type=float, help="Evaluate every X billion tokens")
     args = parser.parse_args()
 
     # --list
     if args.list:
         list_machines()
+        return
+
+    # --list-templates
+    if args.list_templates:
+        list_model_templates()
+        list_training_templates()
+        list_lr_templates()
         return
 
     # --kill
@@ -813,6 +893,35 @@ def main():
         with open(args.config) as f:
             overrides = yaml.safe_load(f)
         params.update(overrides)
+
+    # Apply template overrides from CLI args
+    if args.model_preset:
+        if args.model_preset in MODEL_TEMPLATES:
+            params["model_preset"] = args.model_preset
+        else:
+            print(f"{C['red']}Unknown model template: {args.model_preset}{C['reset']}")
+            print(f"Available: {', '.join(MODEL_TEMPLATES.keys())}")
+            sys.exit(1)
+    if args.training_template:
+        t = TRAINING_TEMPLATES.get(args.training_template)
+        if t:
+            for k, v in t.items():
+                if k not in ("description", "source_ref"):
+                    params[k] = v
+            params["training_template"] = args.training_template
+        else:
+            print(f"{C['red']}Unknown training template: {args.training_template}{C['reset']}")
+            print(f"Available: {', '.join(TRAINING_TEMPLATES.keys())}")
+            sys.exit(1)
+    if args.lr_scheduler:
+        s = LR_SCHEDULERS.get(args.lr_scheduler)
+        if s:
+            params["lr_decay_style"] = s["lr_decay_style"]
+            params["lr_scheduler"] = args.lr_scheduler
+        else:
+            print(f"{C['red']}Unknown LR scheduler: {args.lr_scheduler}{C['reset']}")
+            print(f"Available: {', '.join(LR_SCHEDULERS.keys())}")
+            sys.exit(1)
 
     # Machine selection
     if args.machines:
@@ -865,6 +974,80 @@ def main():
                     training_mode = "resume"
                     print(f"  -> Using --load {params['ckpt_load_dir']} (forced resume)")
 
+    # ============================================================
+    # Step 4: Data inspection
+    # ============================================================
+    print(f"\n{C['bold']}Step 4: Inspecting data directories{C['reset']}")
+    data_info = inspect_data_dirs(params)
+    display_inspection(data_info)
+
+    # ============================================================
+    # Step 5: Auto-calculate from target tokens
+    # ============================================================
+    target_tokens_b = float(args.target_tokens) if args.target_tokens else float(params.get("target_tokens_b", 0))
+    save_every_b = float(args.save_every) if args.save_every else 0.0
+    eval_every_b = float(args.eval_every) if args.eval_every else 0.0
+
+    if target_tokens_b > 0:
+        print(f"\n{C['bold']}Step 5: Auto-calculating from target {target_tokens_b}B tokens{C['reset']}")
+        sched_template = LR_SCHEDULERS.get(params.get("lr_scheduler", config.DEFAULT_LR_SCHEDULER))
+        apply_target_tokens(params, target_tokens_b, sched_template, save_every_b, eval_every_b)
+        print(f"  tokens_per_iter = GBS({params['gbs']}) * seq({params['seq_length']}) = {tokens_per_iter(params):,}")
+        print(f"  train_iters     = {target_tokens_b}B / {tokens_per_iter(params)/1e9:.4f}B = {params['train_iters']:,}")
+        print(f"  lr_warmup_iters = {params['lr_warmup_iters']:,} ({sched_template['warmup_ratio']*100:.0f}% of train_iters)")
+        if save_every_b:
+            print(f"  save_interval   = every {save_every_b}B = {params['save_interval']:,} iters")
+        if eval_every_b:
+            print(f"  eval_interval   = every {eval_every_b}B = {params['eval_interval']:,} iters")
+        total = iters_to_tokens(params["train_iters"], params)
+        print(f"  Total tokens    = {total:.1f}B")
+
+        # Check data sufficiency
+        ok, epochs, msg = check_data_sufficiency(data_info, target_tokens_b)
+        if ok:
+            print(f"  {C['green']}{msg}{C['reset']}")
+        else:
+            print(f"  {C['yellow']}{msg}{C['reset']}")
+    else:
+        print(f"\n{C['bold']}Step 5: Using manual train_iters={params['train_iters']}{C['reset']}")
+        print(f"  Total tokens = {iters_to_tokens(params['train_iters'], params):.1f}B")
+
+    # ============================================================
+    # Step 6: Validation
+    # ============================================================
+    print(f"\n{C['bold']}Step 6: Validating configuration{C['reset']}")
+    model_template = MODEL_TEMPLATES.get(params["model_preset"], {})
+    ctx = {
+        "world_size": world_size,
+        "n_nodes": n_nodes,
+        "npus_per_node": params["npus_per_node"],
+        "training_mode": training_mode,
+        "target_tokens_b": target_tokens_b,
+        "data_info": {
+            "total_tokens_b": data_info["total_tokens_b"],
+            "total_size_gb": data_info["total_size_gb"],
+        },
+    }
+    val_results = run_validations(params, model_template, ctx)
+    print(format_validation(val_results))
+
+    if not val_results["passed"]:
+        print(f"\n  {C['red']}{C['bold']}Validation FAILED — {len(val_results['errors'])} error(s).{C['reset']}")
+        print(f"  Fix the errors above before launching training.")
+        if not args.no_confirm:
+            resp = input(f"  {C['yellow']}Force launch anyway? (y/N): {C['reset']}").strip().lower()
+            if resp != "y":
+                sys.exit(1)
+        else:
+            sys.exit(1)
+
+    # ============================================================
+    # Step 7: Config archival — save YAML
+    # ============================================================
+    print(f"\n{C['bold']}Step 7: Saving config archive{C['reset']}")
+    archive_path = save_config_archive(params, selected_machines, target_tokens_b, data_info, training_mode)
+    print(f"  {C['green']}Saved: {archive_path}{C['reset']}")
+
     # Display parameters
     display_params(params, selected_machines, rank_table_path, world_size, training_mode)
 
@@ -877,7 +1060,7 @@ def main():
             display_params(params, selected_machines, rank_table_path, world_size, training_mode)
 
     # Generate scripts
-    print(f"{C['bold']}Step 4: Generating per-node training scripts{C['reset']}")
+    print(f"\n{C['bold']}Step 8: Generating per-node training scripts{C['reset']}")
     os.makedirs(GENERATED_DIR, exist_ok=True)
     os.makedirs(LOGS_DIR, exist_ok=True)
 
@@ -926,7 +1109,7 @@ def main():
             return
 
     # Launch
-    print(f"\n{C['bold']}Step 5: Launching training{C['reset']}")
+    print(f"\n{C['bold']}Step 9: Launching training{C['reset']}")
     success, failed = launch_training(selected_machines, params, GENERATED_DIR, log_files, training_mode)
 
     # Report
@@ -950,7 +1133,7 @@ def main():
         return
 
     # Verify master is running
-    print(f"\n{C['bold']}Step 6: Verifying training process{C['reset']}")
+    print(f"\n{C['bold']}Step 10: Verifying training process{C['reset']}")
     time.sleep(5)
     master = selected_machines[0]
     current = config.get_current_machine()
@@ -977,7 +1160,7 @@ def main():
         print(f"  Check logs: tail -f {log_files[0]}")
 
     # Offer monitoring
-    print(f"\n{C['bold']}Step 7: Monitoring{C['reset']}")
+    print(f"\n{C['bold']}Step 11: Monitoring{C['reset']}")
     print(f"  Training launched successfully on {n_nodes} nodes.")
     print(f"  Log files:")
     for nr in range(n_nodes):

@@ -1009,8 +1009,9 @@ def main():
         else:
             print(f"  {C['yellow']}{msg}{C['reset']}")
     else:
-        print(f"\n{C['bold']}Step 5: Using manual train_iters={params['train_iters']}{C['reset']}")
-        print(f"  Total tokens = {iters_to_tokens(params['train_iters'], params):.1f}B")
+        train_iters_val = params.get("train_iters", 300000)
+        print(f"\n{C['bold']}Step 5: Using manual train_iters={train_iters_val}{C['reset']}")
+        print(f"  Total tokens = {iters_to_tokens(train_iters_val, params):.1f}B")
 
     # ============================================================
     # Step 6: Validation
@@ -1034,7 +1035,9 @@ def main():
     if not val_results["passed"]:
         print(f"\n  {C['red']}{C['bold']}Validation FAILED — {len(val_results['errors'])} error(s).{C['reset']}")
         print(f"  Fix the errors above before launching training.")
-        if not args.no_confirm:
+        if args.dry_run:
+            print(f"  {C['yellow']}--dry-run: continuing to generate scripts despite errors.{C['reset']}")
+        elif not args.no_confirm:
             resp = input(f"  {C['yellow']}Force launch anyway? (y/N): {C['reset']}").strip().lower()
             if resp != "y":
                 sys.exit(1)

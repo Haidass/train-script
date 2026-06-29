@@ -15,23 +15,34 @@ Multi-Node MindSpeed-LLM Training Orchestrator for Ascend 910B3 NPU clusters.
 6. **动态 rank_table** — 根据用户选择的机器自动生成 rank_table.json
 7. **NPU 实时监控** — AICore 利用率、HBM 占用、温度、功耗
 8. **启动前确认** — 完整参数展示 + 用户确认后才执行
+9. **模板解耦** — 模型架构、训练参数、LR 策略分别独立为命名模板，可组合使用
+10. **自动化验证** — 启动前检查 batch 算术、模型结构、LR、数据、并行度等规则
+11. **自动化计算** — 输入目标 token 数自动计算 train_iters / warmup / save_interval
+12. **数据集检测** — 启动前检查数据目录存在性、文件大小、token 估算
+13. **配置留档** — 每次运行自动生成含日期/模型/数据/目标的 YAML 配置文件
 
 ## 目录结构
 
 ```
 train_script/
 ├── train.sh              # 一键入口（bash wrapper）
-├── train_script.py       # 主编排器（机器选择、脚本生成、启动、确认）
+├── train_script.py       # 主编排器（机器选择、脚本生成、启动、确认、验证、留档）
 ├── monitor.py            # 实时监控（日志 tail + NPU 监控 + 错误检测）
 ├── kill_all.py           # 紧急杀进程（所有机器）
-├── config.py             # 配置中心（机器注册表、模型预设、默认参数）
+├── config.py             # 配置中心（机器注册表、路径、从模板组装默认参数）
+├── validators.py         # 验证规则（batch算术/模型结构/LR/数据/并行度）
+├── calculator.py         # 自动化计算（token目标→iters/warmup/save_interval）
+├── data_inspector.py     # 数据集检测（存在性/大小/token估算/充分性判断）
+├── templates/            # 解耦模板
+│   ├── models.py         #   模型架构模板（qwen3-150M/0.6B/1.7B/4B/8B）
+│   ├── training.py       #   训练参数模板（default/large-batch/small-model/wsd/finetune）
+│   └── lr_schedulers.py  #   LR策略模板（cosine/wsd/linear/constant）
 ├── README.md             # 本文档
 ├── .gitignore
 ├── generated/            # 自动生成的训练脚本（gitignore）
-│   └── train_node0.sh
-│   └── train_node1.sh
-│   └── ...
-└── configs/              # 预设配置文件目录（可选 YAML 覆盖）
+├── configs/              # 自动留档的 YAML 配置 + 手动预设
+│   ├── 20260629_qwen3-150M_fineweb_30B.yaml  (自动生成)
+│   └── example.yaml                           (手动预设示例)
 ```
 
 ## 机器注册表
@@ -40,10 +51,10 @@ train_script/
 
 | ID  | IP           | 主机名         | 板型              | 认证方式  | NPU IP 范围         |
 |-----|-------------|---------------|-------------------|----------|---------------------|
-| .5  | 110.129.0.5  | gpu-server-05 | IT21HMDA6_N0      | password | 192.168.10.50-57    |
-| .7  | 110.129.0.7  | gpu-server-06 | IT21HMDA6_N0      | password | 192.168.10.60-67    |
-| .12 | 110.129.0.12 | gpu-server-07 | IT21HMDA6_N0      | password | 192.168.10.70-77    |
-| .14 | 110.129.0.14 | gpu-server-08 | IT21HMDA6_N0      | password | 192.168.10.80-87    |
+| .5  | 110.129.0.5  | gpu-server-05 | IT21HMDA6_N0      | SSH key  | 192.168.10.50-57    |
+| .7  | 110.129.0.7  | gpu-server-06 | IT21HMDA6_N0      | SSH key  | 192.168.10.60-67    |
+| .12 | 110.129.0.12 | gpu-server-07 | IT21HMDA6_N0      | SSH key  | 192.168.10.70-77    |
+| .14 | 110.129.0.14 | gpu-server-08 | IT21HMDA6_N0      | SSH key  | 192.168.10.80-87    |
 | .16 | 110.129.0.16 | gpu-server-02 | IT21HMDC_Bin1     | SSH key  | 192.168.10.116-123  |
 | .18 | 110.129.0.18 | gpu-server-03 | IT21HMDC_Bin1     | SSH key  | 192.168.10.124-131  |
 | .20 | 110.129.0.20 | gpu-server-00 | IT21HMDC_Bin6     | SSH key  | 192.168.10.100-107  |
@@ -62,13 +73,16 @@ bash train.sh
 
 脚本会依次执行：
 1. 列出所有可用机器并检测 SSH 连通性
-2. 用户选择参与训练的机器（输入 ID，如 `16,22` 或 `all`）
-3. 自动生成 rank_table.json
-4. 检查 checkpoint 目录，判断是 fresh 还是 resume 模式
-5. 显示完整参数表，用户可编辑
-6. 生成每台机器的训练脚本
-7. 用户确认后启动训练
-8. 启动后自动进入实时监控
+2. 用户选择参与训练的机器 → 自动生成 rank_table.json
+3. 检查 checkpoint 目录，判断是 fresh 还是 resume 模式
+4. 数据集检测：扫描数据目录，检查 .bin/.idx 文件、大小、token 估算
+5. 自动计算：如有 --target-tokens，计算 train_iters / warmup / save_interval
+6. 配置验证：检查 batch 算术、模型结构、LR、数据、并行度等规则
+7. 配置留档：自动生成 YAML 配置文件到 configs/
+8. 显示完整参数表，用户可编辑
+9. 生成每台机器的训练脚本
+10. 用户确认后启动训练
+11. 启动后自动进入实时监控
 
 ### 直接指定机器
 
@@ -81,7 +95,35 @@ bash train.sh 16 22 7 5
 
 # 全部参数跳过确认（用于自动化）
 bash train.sh 16 22 --no-confirm
+
+# 完整示例：30B tokens + WSD 调度器 + 每 5B 存 checkpoint
+bash train.sh 16 22 \
+  --model-preset qwen3-150M \
+  --lr-scheduler wsd-default \
+  --target-tokens 30 --save-every 5 \
+  --dry-run
 ```
+
+### CLI 参数速查
+
+| 参数 | 说明 |
+|------|------|
+| `--list` | 列出所有机器 |
+| `--list-templates` | 列出模型/训练/LR 模板 |
+| `--model-preset NAME` | 选择模型架构模板 |
+| `--training-template NAME` | 选择训练参数模板 |
+| `--lr-scheduler NAME` | 选择 LR 策略模板 |
+| `--target-tokens N` | 目标训练 N billion tokens（自动计算 iters） |
+| `--save-every N` | 每 N billion tokens 存一次 checkpoint |
+| `--eval-every N` | 每 N billion tokens 评估一次 |
+| `--fresh` | 强制从头训练（不加 --load） |
+| `--resume` | 强制 resume（加 --load） |
+| `--dry-run` | 只生成脚本不启动（验证有 error 也继续） |
+| `--no-confirm` | 跳过所有交互确认 |
+| `--config FILE` | 从 YAML 文件加载配置覆盖 |
+| `--kill [ids]` | 杀死所有/指定机器的训练进程 |
+| `--monitor LOG` | 监控日志文件 |
+| `--npu [ids]` | 只看 NPU 利用率 |
 
 ### Fresh vs Resume
 
@@ -109,6 +151,187 @@ bash train.sh 16 22
 bash train.sh 16 22 --dry-run
 # 生成的脚本在 generated/train_node*.sh
 # 可以手动检查后执行
+# dry-run 模式下即使验证有 error 也会继续生成脚本
+```
+
+## 模板系统
+
+模型架构、训练参数、LR 策略分别独立为命名模板，可自由组合。
+
+### 查看所有模板
+
+```bash
+bash train.sh --list-templates
+```
+
+输出示例：
+```
+Model Architecture Templates:
+  qwen3-150M       Qwen3-150M — MiniCPM style, 28L/768H/12H/4GQA
+  qwen3-0.6B       Qwen3-0.6B — 28L/1024H/16H/8GQA, standard Qwen3
+  qwen3-1.7B       Qwen3-1.7B — 28L/2048H/16H/8GQA
+  qwen3-4B         Qwen3-4B — 36L/2560H/32H/8GQA
+  qwen3-8B         Qwen3-8B — 40L/4096H/32H/8GQA
+
+Training Parameter Templates:
+  pretrain-default         Standard pretraining — cosine LR, moderate batch size
+  pretrain-large-batch     Large batch pretraining — higher LR, more warmup
+  pretrain-small-model     Small model (<500M) — lower LR, smaller batch
+  pretrain-wsd             WSD scheduler — warmup-stable-decay
+  finetune-full            Full fine-tuning — lower LR, cosine decay
+
+LR Scheduler Templates:
+  cosine-default           Cosine annealing — smooth decay
+  cosine-long-warmup       Cosine with longer warmup — for large batch sizes
+  wsd-default              WSD — Warmup-Stable-Decay, stable then rapid decay
+  wsd-short-decay          WSD with short decay — only last 10% decays
+  linear-decay             Linear decay — simple, predictable
+  constant                 Constant LR — no decay, for fine-tuning
+```
+
+每个模板都包含 `source_file` 字段，指向对应的 MindSpeed-LLM 脚本，方便查阅原始配置。
+
+### 选择模板
+
+```bash
+# 用 qwen3-0.6B 模型 + large-batch 训练参数 + WSD 调度器
+bash train.sh 16 22 7 5 \
+  --model-preset qwen3-0.6B \
+  --training-template pretrain-large-batch \
+  --lr-scheduler wsd-default
+
+# 只换模型，其他用默认
+bash train.sh 16 22 --model-preset qwen3-4B
+```
+
+### 添加新模板
+
+在对应的模板文件中添加一个字典条目即可：
+
+- `templates/models.py` — 新模型架构
+- `templates/training.py` — 新训练参数组合
+- `templates/lr_schedulers.py` — 新 LR 策略
+
+修改 `config.py` 中的 `DEFAULT_MODEL_TEMPLATE` / `DEFAULT_TRAINING_TEMPLATE` / `DEFAULT_LR_SCHEDULER` 可改变全局默认模板。
+
+## 自动化计算
+
+通过 `--target-tokens` 指定训练目标（以 B 为单位），系统自动计算所有衍生参数：
+
+```bash
+# 训练 30B tokens，每 5B 存一次 checkpoint
+bash train.sh 16 22 --target-tokens 30 --save-every 5
+
+# 训练 100B tokens，用 WSD 调度器，每 10B 评估一次
+bash train.sh 16 22 7 5 12 14 18 20 \
+  --model-preset qwen3-0.6B \
+  --lr-scheduler wsd-default \
+  --target-tokens 100 --save-every 10 --eval-every 20
+```
+
+计算公式：
+```
+tokens_per_iter = GBS * seq_length
+train_iters     = target_tokens_B * 1e9 / tokens_per_iter
+lr_warmup_iters = clamp(train_iters * warmup_ratio, warmup_min, warmup_max)
+save_interval   = save_every_B * 1e9 / tokens_per_iter
+```
+
+示例（GBS=208, seq=4096, target=30B）：
+```
+tokens_per_iter = 208 * 4096 = 851,968
+train_iters     = 30e9 / 851,968 = 35,212
+lr_warmup_iters = max(35212 * 0.01, 500) = 500  (cosine-default, 1%)
+save_interval   = 5e9 / 851,968 = 5,868  (每 5B tokens)
+```
+
+不指定 `--target-tokens` 时，使用模板中的 `train_iters` 默认值（300000）。
+
+## 自动化验证
+
+启动前自动检查配置合理性，验证规则在 `validators.py` 中独立维护。
+
+### 验证规则一览
+
+| 类别 | 规则 | 级别 |
+|------|------|------|
+| batch | GBS = MBS * DP，DP = world_size / (TP * PP) | error |
+| batch | GBS 必须能被 MBS 整除 | error |
+| batch | world_size 必须能被 TP*PP 整除 | error |
+| batch | DP > 64 时警告 | warning |
+| batch | GBS < 32 时警告 | warning |
+| memory | 估算 HBM 用量 vs 64GB 限制 | warning |
+| model | hidden_size 必须能被 num_attention_heads 整除 | error |
+| model | num_attention_heads 必须能被 num_query_groups 整除 (GQA) | error |
+| model | seq_length 不能超过 max_position_embeddings | error |
+| model | ffn_hidden_size 与 hidden_size 比例异常 | warning |
+| lr | min_lr 必须小于 lr | error |
+| lr | warmup 不能超过 train_iters 的 20% | warning |
+| lr | LR 范围与模型大小不匹配 | warning |
+| data | data_dirs 和 dir_weights 数量必须匹配 | error |
+| data | 权重和应接近 1.0 | warning |
+| data | 目标 token 超过数据量 10x 时警告过拟合 | warning |
+| checkpoint | save_interval 超过 train_iters 的 10% | warning |
+| parallelism | PP 必须整除 num_layers | warning |
+| parallelism | 小模型用 TP > 1 不划算 | warning |
+
+### 添加新规则
+
+在 `validators.py` 中：
+1. 写一个函数 `def validate_xxx(params, model, ctx) -> List[Rule]`
+2. 把函数加入 `ALL_RULES` 列表
+3. 完成 — `run_all()` 会自动调用
+
+### 验证行为
+
+- **error**：阻止启动（交互模式下可输入 y 强制继续，--no-confirm 模式下退出）
+- **warning**：显示警告但允许启动
+- **dry-run 模式**：即使有 error 也会继续生成脚本（方便检查）
+
+## 数据集检测
+
+启动前自动扫描所有数据目录：
+
+```
+[Data Inspection]
+  Directory                                     Status     Files    Size         Tokens       Weight
+  ----------------------------------------------------------------------------------------------------
+  CPM/Fineweb-Edu-Chinese                       OK             42    12.34GB      6.17B        0.30
+  CPM/Ultra-FineWeb-L3                          OK             18     5.67B        2.84B        0.20
+  CPM/fineweb-edu-merged                        MISSING        0        -            -            0.20
+  CPM/dclm-edu                                  OK             24     8.90B        4.45B        0.30
+  ----------------------------------------------------------------------------------------------------
+  TOTAL                                                                          26.91GB     13.46B
+```
+
+检测内容：
+- 目录是否存在
+- .bin/.idx 文件对数量（Megatron 二进制格式）
+- 总大小（GB）
+- Token 估算（按 int16 = 2 bytes/token）
+- 加权后 token 数
+
+如果指定了 `--target-tokens`，还会检查数据是否足够：
+- 数据 > 目标：数据充足，无需重复
+- 数据 < 目标：显示重复次数，超过 10x 警告过拟合
+
+## 配置留档
+
+每次运行自动在 `configs/` 目录生成 YAML 配置文件，文件名格式：
+```
+configs/{日期}_{模型}_{数据摘要}_{目标token}.yaml
+```
+
+示例：`configs/20260629_qwen3-150M_Fineweb-Edu-Chinese_30B.yaml`
+
+文件内容包含：
+- `_meta`：创建时间、训练模式、节点列表、world_size、目标 token、数据总量
+- 模板引用：model_preset、training_template、lr_scheduler、model_source_file
+- 全部训练参数
+
+留档文件可直接用于 `--config` 参数复现训练：
+```bash
+bash train.sh 16 22 --config configs/20260629_qwen3-150M_Fineweb-Edu-Chinese_30B.yaml
 ```
 
 ## 实时监控

@@ -93,6 +93,9 @@ def build_defaults():
     defaults["initial_loss_scale"] = training["initial_loss_scale"]
     defaults["seed"] = training["seed"]
 
+    # Iters (used when --target-tokens is NOT specified)
+    defaults["train_iters"] = 300000
+
     # Checkpoint
     defaults["ckpt_save_dir"] = "/mnt/models/0627"
     defaults["ckpt_load_dir"] = "/mnt/models/0627"

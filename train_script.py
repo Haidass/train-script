@@ -912,15 +912,17 @@ def launch_training(selected_machines, params, scripts_dir, log_files, training_
         else:
             # Remote launch via SSH + docker exec
             # Auto-detect container name on remote
+            # Use base64 encoding to avoid shell quoting issues (same pattern as ssh_run)
             remote_cmd = (
                 f"CONTAINER=$(docker ps --format '{{{{.Names}}}}' | "
                 f"grep -E '^({DOCKER_CONTAINER}|ms_verl|verl)$' | head -1); "
                 f"docker exec -d ${{CONTAINER:-{DOCKER_CONTAINER}}} bash -c "
                 f"'cd {MINDSPEED_ROOT} && bash {script_file}'"
             )
+            b64 = base64.b64encode(remote_cmd.encode()).decode()
             try:
                 r = subprocess.run(
-                    f"{ssh_prefix(machine)} '{remote_cmd}' 2>&1",
+                    f'{ssh_prefix(machine)} "echo {b64} | base64 -d | bash" 2>&1',
                     shell=True, capture_output=True, text=True, timeout=30
                 )
                 if r.returncode == 0:

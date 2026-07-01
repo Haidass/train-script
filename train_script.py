@@ -43,7 +43,7 @@ from templates.models import MODEL_TEMPLATES, list_templates as list_model_templ
 from templates.training import TRAINING_TEMPLATES, list_templates as list_training_templates
 from templates.lr_schedulers import LR_SCHEDULERS, list_templates as list_lr_templates
 from validators import run_all as run_validations, format_results as format_validation
-from calculator import apply_target_tokens, display_calculations, tokens_per_iter, iters_to_tokens
+from calculator import apply_target_tokens, display_calculations, tokens_per_iter, iters_to_tokens, calc_wsd_decay_iters
 from data_inspector import inspect_data_dirs, display_inspection, check_data_sufficiency
 
 # ANSI colors
@@ -635,6 +635,13 @@ def generate_node_script(node_rank, machine, params, selected_machines,
     npus_per_node = params["npus_per_node"]
     world_size = npus_per_node * n_nodes
 
+    # WSD decay iters
+    wsd_decay_line = ""
+    if params.get('lr_decay_style') == 'WSD':
+        sched = LR_SCHEDULERS.get(params.get('lr_scheduler', 'wsd-default'), {})
+        wsd_decay_iters = calc_wsd_decay_iters(params['train_iters'], params['lr_warmup_iters'], sched)
+        wsd_decay_line = "\n    --lr-wsd-decay-iters " + str(wsd_decay_iters) + " \\"
+
     # Build data path scanning logic
     data_scan_lines = []
     for i, (d, w) in enumerate(zip(params["data_dirs"], params["dir_weights"])):
@@ -715,6 +722,8 @@ conda activate ms
 
 source /usr/local/Ascend/cann/ascend-toolkit/set_env.sh 2>/dev/null
 source /usr/local/Ascend/driver/bin/setenv.bash 2>/dev/null
+# Source ATB (Ascend Transformer Boost) set_env for fused ops (npu_matmul_add, etc.)
+for f in /usr/local/Ascend/cann/nnal/atb/*/atb/set_env.sh; do source "$f" 2>/dev/null; done
 export LD_LIBRARY_PATH=/usr/local/Ascend/driver/lib64:/usr/local/Ascend/driver/lib64/common:/usr/local/Ascend/driver/lib64/driver/:$LD_LIBRARY_PATH
 
 # Unset proxy
@@ -727,6 +736,8 @@ export HCCL_EXEC_TIMEOUT=0
 export HCCL_CONNECT_TIMEOUT=7200
 export DISTRIBUTED_BACKEND_TIMEOUT=7200
 export RANK_TABLE_FILE={rank_table_path}
+export GLOO_SOCKET_IFNAME=enp189s0f0
+ulimit -n 65536
 
 NPUS_PER_NODE={npus_per_node}
 MASTER_ADDR={master_ip}
@@ -795,7 +806,7 @@ TRAIN_ARGS="
     --global-batch-size $GBS \\
     --lr {params['lr']} \\
     --min-lr {params['min_lr']} \\
-    --lr-decay-style {params['lr_decay_style']} \\
+    --lr-decay-style {params['lr_decay_style']} \\{wsd_decay_line}
     --lr-warmup-iters $LR_WARMUP_ITERS \\
     --weight-decay {params['weight_decay']} \\
     --attention-dropout 0.0 \\

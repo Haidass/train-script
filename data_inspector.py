@@ -28,9 +28,26 @@ C = {
     "cyan": "\033[36m", "dim": "\033[2m",
 }
 
-# Megatron binary format: tokens stored as int16 (2 bytes) by default.
-# Some datasets use int32 (4 bytes) — can be configured.
-BYTES_PER_TOKEN = 2  # int16 default
+# Megatron binary format: token dtype varies (int16, int32, etc.)
+# Read actual dtype from the .idx file header instead of guessing.
+# idx header: b"MMIDIDX\0\0" (9 bytes) + version(uint64, 8 bytes) + dtype_code(uint8, 1 byte)
+_DTYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 8, 7: 4, 8: 2}
+_IDX_HEADER_SIZE = 9 + 8 + 1  # header + version + dtype_code
+
+def _read_bytes_per_token(idx_path):
+    """Read the dtype from an .idx file header and return bytes per token.
+    Returns 2 (int16 default) if the file can't be read."""
+    try:
+        import struct
+        with open(idx_path, 'rb') as fp:
+            header = fp.read(9)
+            if header != b'MMIDIDX\x00\x00':
+                return 2  # fallback
+            fp.read(8)  # skip version (uint64)
+            dtype_code = struct.unpack('<B', fp.read(1))[0]
+            return _DTYPE_SIZES.get(dtype_code, 2)
+    except Exception:
+        return 2
 
 
 def inspect_single_dir(base_dir, sub_dir):
@@ -82,7 +99,14 @@ def inspect_single_dir(base_dir, sub_dir):
 
     result["file_count"] = valid_pairs
     result["total_bytes"] = total_bytes
-    result["est_tokens_b"] = total_bytes / BYTES_PER_TOKEN / 1e9
+    # Determine bytes per token from idx file (int16=2, int32=4, etc.)
+    bytes_per_token = 2  # default: int16
+    for bin_file in bin_files:
+        idx_file = bin_file.replace(".bin", ".idx")
+        if os.path.exists(idx_file):
+            bytes_per_token = _read_bytes_per_token(idx_file)
+            break
+    result["est_tokens_b"] = total_bytes / bytes_per_token / 1e9
 
     return result
 

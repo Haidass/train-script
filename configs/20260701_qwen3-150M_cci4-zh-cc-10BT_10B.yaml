@@ -1,5 +1,5 @@
 _meta:
-  created: '2026-07-01 02:41:59'
+  created: '2026-07-01 05:00:25'
   training_mode: fresh
   nodes:
   - 110.129.0.5
@@ -12,13 +12,13 @@ _meta:
   - 110.129.0.22
   world_size: 64
   target_tokens_b: 10.0
-  total_data_tokens_b: 20.03
+  total_data_tokens_b: 10.01
   total_data_size_gb: 40.05
 model_preset: qwen3-150M
 model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/pretrain_qwen3_0point6b_4K_ptd_new-150M-05.sh
 training_template: pretrain-wsd
 lr_scheduler: wsd-default
-tokenizer_path: /mnt/models/MiniCPM
+tokenizer_path: /mnt/models/MODELS/MiniCPM
 seq_length: 4096
 tp: 1
 pp: 1

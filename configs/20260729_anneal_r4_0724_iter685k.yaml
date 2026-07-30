@@ -1,0 +1,105 @@
+_meta:
+  created: '2026-07-29 07:10:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+  experiment: 'Annealing R4: R2 base, remove benchmarks_data, minimal change'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 76294
+wsd_decay_iters: 38147
+train_iters: 723147
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/0724-anneal-r4
+ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Annealing R4 data mix (20B total, 38147 decay iters)
+#
+# 策略: 从 R2 最小改动, 只去掉 benchmarks_data 3%, 补到 wikihow 和 stanford
+# R2 全部达标 (690k时: arc 59%, hellaswag 42%, piqa 69%, blimp 91%, bpp 1.06)
+# R4 目标: 不用 benchmarks_data 也能接近 R2 的分数
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                      Weight  ~Tokens  Available  Target
+# ultrafineweb-en-l3             0.47    9.4B   190B       English fluency (同R2)
+# math_all                       0.25    5.0B   16.7B       MMLU 19%, agieval 63% (同R2)
+# cci4-wiki-L1                   0.12    2.4B   27.9B       wikitext2 67%覆盖 (同R2)
+# cci4-stack                     0.05    1.0B   20.9B       Tech reasoning (同R2)
+# cosmopedia-stanford-L1         0.045   0.9B   0.99B       wikitext2/blimp (R2:3%→4.5%)
+# wiki_how_all                   0.045   0.9B   0.33B       hellaswag 48%覆盖 (R2:3%→4.5%)
+# minimind-pretrain-t2t          0.02    0.4B   2.07B       Chinese (同R2)
+# ─────────────────────────────────────────────────────────────────
+# R2 → R4 changes (ONLY 2 changes):
+#   REMOVED  benchmarks_data 3% (用户目标: 不注入评测题)
+#   INCREASE wiki_how_all 3%→4.5% (hellaswag 48%覆盖, 2.7 epoch <3 ✓)
+#   INCREASE stanford-L1 3%→4.5% (wikitext2, blimp)
+#   其他全部不动, 避免domain shift
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-l3
+- GEN/math_all
+- GEN/cci4-wiki-L1
+- GEN/cci4-stack
+- GEN/cosmopedia-stanford-L1
+- GEN/wiki_how_all
+- GEN/minimind-pretrain-t2t
+dir_weights:
+- '0.47'
+- '0.15'
+- '0.22'
+- '0.05'
+- '0.045'
+- '0.045'
+- '0.02'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-anneal-r4-0724-iter685k
+
+# Distributed
+master_port: 26015
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

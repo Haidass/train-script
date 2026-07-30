@@ -1,5 +1,5 @@
 _meta:
-  created: '2026-07-01 05:00:25'
+  created: '2026-07-01 06:59:47'
   training_mode: fresh
   nodes:
   - 110.129.0.5
@@ -35,8 +35,8 @@ adam_beta2: '0.95'
 initial_loss_scale: '4096'
 seed: '42'
 train_iters: 2934
-ckpt_save_dir: /mnt/models/0627
-ckpt_load_dir: /mnt/models/0627
+ckpt_save_dir: /mnt/models/0628
+ckpt_load_dir: /mnt/models/0628
 base_data_dir: /mnt/models/DATA_BIN
 data_dirs:
 - CPM/cci4-zh-cc-10BT

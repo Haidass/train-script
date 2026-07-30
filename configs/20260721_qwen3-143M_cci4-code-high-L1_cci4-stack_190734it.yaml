@@ -1,0 +1,78 @@
+_meta:
+  created: '2026-07-21 12:43:38'
+  training_mode: fresh
+  nodes:
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 32
+  target_tokens_b: 0.0
+  total_data_tokens_b: 938.88
+  total_data_size_gb: 3755.52
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+tp: 1
+pp: 1
+mbs: 2
+gbs: 128
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 19073
+weight_decay: 1e-5
+clip_grad: '2.0'
+adam_beta1: '0.9'
+adam_beta2: '0.92'
+initial_loss_scale: '4096'
+seed: '42'
+train_iters: 190734
+ckpt_save_dir: /mnt/models/0721
+ckpt_load_dir: /mnt/models/0721
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/cci4-code-high-L1
+- GEN/cci4-stack
+- GEN/cci4-wiki-L1
+- GEN/cosmopedia-auto-math-text-L1
+- GEN/cosmopedia-stanford-L1
+- GEN/minimind-pretrain-t2t
+- GEN/rewritten-v1-ebook-20260711
+- GEN/ultrafineweb-en
+- GEN/ultrafineweb-en-l3
+- GEN/ultrafineweb-en-l3-qa
+- GEN/ultrafineweb-zh-l3
+- GEN/ultrafineweb-zh-l3-qa
+dir_weights:
+- '0.0650'
+- '0.0224'
+- '0.0298'
+- '0.0014'
+- '0.0011'
+- '0.0022'
+- '0.0001'
+- '0.0869'
+- '0.2027'
+- '0.3122'
+- '0.1104'
+- '0.1658'
+data_cache_path: /mnt/models/dataset_cache_gen
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-gen-all-100B-wsd
+master_port: 26011
+npus_per_node: 8
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+target_tokens_b: 0
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

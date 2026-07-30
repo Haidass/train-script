@@ -52,6 +52,31 @@ MODEL_TEMPLATES = {
         "attention_softmax_in_fp32": True,
     },
     # ----------------------------------------------------------
+    "qwen3-143M": {
+        "description": "Qwen3-143M — 30L/576H/9H/3GQA, custom vocab 64k (tokenizer_sp_v3_64k), tied embeddings",
+        "source_file": "MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh",
+        "source_ref": "Custom: hidden=576 heads=9 ffn=1536 GQA=3 layers=30, tie_word_embeddings=True, tokenizer_sp_v3_64k (61120 actual, padded 64000), ~143.1M params",
+        "num_layers": 30,
+        "hidden_size": 576,
+        "num_attention_heads": 9,
+        "ffn_hidden_size": 1536,       # ~2.67x hidden (SwiGLU)
+        "kv_channels": 64,             # 576 / 9 = 64
+        "num_query_groups": 3,         # GQA: 3 KV groups for 9 heads (9/3=3)
+        "max_position_embeddings": 4096,
+        "padded_vocab_size": 64000,    # tokenizer_sp_v3_64k (actual 61120, padded)
+        "rotary_base": 1000000,
+        "make_vocab_size_divisible_by": 1,
+        "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
+        "norm_epsilon": "1e-6",
+        "tokenizer_type": "PretrainedFromHF",
+        "normalization": "RMSNorm",
+        "position_embedding_type": "rope",
+        "activation": "swiglu",
+        "bias_linear": False,
+        "qk_layernorm": True,
+        "attention_softmax_in_fp32": True,
+    },
+    # ----------------------------------------------------------
     "qwen3-0.6B": {
         "description": "Qwen3-0.6B — 28L/1024H/16H/8GQA, standard Qwen3",
         "source_file": "MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/pretrain_qwen3_0point6b_4K_ptd.sh",
@@ -175,17 +200,33 @@ def get_template(name):
 
 def estimate_param_count(template):
     """Estimate parameter count (in millions) for a model template.
-    Uses simplified formula: P ≈ 12 * H * L * (H + F + V/L)
-    where H=hidden, L=layers, F=ffn, V=vocab."""
+    Uses the same formula as theoretical_memory_usage.py / count_parametres.sh.
+    Assumes tied embeddings (tie_word_embeddings=True, the Megatron default)."""
     H = template["hidden_size"]
     L = template["num_layers"]
+    A = template["num_attention_heads"]
+    G = template["num_query_groups"]
+    KV = template.get("kv_channels", H // A)
     F = template["ffn_hidden_size"]
     V = template["padded_vocab_size"]
-    # Embedding + output
-    embed = 2 * V * H
-    # Per-layer: attention (4*H^2 for MHA, less for GQA) + FFN (3*H*F for SwiGLU)
-    gqa_ratio = template["num_query_groups"] / template["num_attention_heads"]
-    attn = L * (H * H * (1 + gqa_ratio) + 2 * H * template["kv_channels"] * template["num_query_groups"])
-    ffn = L * 3 * H * F
-    total = embed + attn + ffn
+    swiglu = template.get("activation", "swiglu") == "swiglu"
+
+    # Query projection size and ratio
+    query_proj_size = KV * A
+    query_proj_ratio = query_proj_size / H
+
+    # Self-attention term (QKVO projections)
+    self_attn_term = 2 * H * H * (1 + G / A) * query_proj_ratio
+
+    # Per-layer: MLP (gated=3/2 for swiglu, else 1) + 2 layernorms + attention
+    gated_mult = 3 / 2 if swiglu else 1
+    per_layer = 2 * H * (F * gated_mult + 2) + self_attn_term
+
+    # Transformer block + final layernorm
+    transformer_block = per_layer * L + 2 * H
+
+    # Tied embeddings (embedding and output share weights)
+    embedding = H * V
+
+    total = transformer_block + embedding
     return total / 1e6

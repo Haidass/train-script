@@ -279,12 +279,12 @@ def check_checkpoint_exists(ckpt_dir, machines):
     check_cmd = f"""
     if [ -d "{ckpt_dir}" ]; then
         # Look for iter_* directories (Megatron checkpoint format)
-        iters=$(find "{ckpt_dir}" -maxdepth 1 -name 'iter_*' -type d 2>/dev/null | sort -t_ -k2 -n)
+        iters=$(find -L "{ckpt_dir}" -maxdepth 1 -name 'iter_*' -type d 2>/dev/null | sort -t_ -k2 -n)
         if [ -n "$iters" ]; then
             latest=$(echo "$iters" | tail -1)
             iter_num=$(basename "$latest" | sed 's/iter_//')
             # Check for actual model files
-            file_count=$(find "$latest" -name '*.pt' -o -name '*.bin' 2>/dev/null | wc -l)
+            file_count=$(find -L "$latest" -name '*.pt' -o -name '*.bin' 2>/dev/null | wc -l)
             echo "FOUND:$iter_num:$file_count"
         else
             # Maybe it's a flat directory with .pt files
@@ -639,14 +639,36 @@ def generate_node_script(node_rank, machine, params, selected_machines,
     wsd_decay_line = ""
     if params.get('lr_decay_style') == 'WSD':
         sched = LR_SCHEDULERS.get(params.get('lr_scheduler', 'wsd-default'), {})
-        wsd_decay_iters = calc_wsd_decay_iters(params['train_iters'], params['lr_warmup_iters'], sched)
+        # Allow YAML to override wsd_decay_iters directly (for resume experiments)
+        if params.get('wsd_decay_iters'):
+            wsd_decay_iters = int(params['wsd_decay_iters'])
+        else:
+            wsd_decay_iters = calc_wsd_decay_iters(params['train_iters'], params['lr_warmup_iters'], sched)
         wsd_decay_line = "\n    --lr-wsd-decay-iters " + str(wsd_decay_iters) + " \\"
+        # WSD decay style (exponential/linear/cosine), default is exponential
+        wsd_style = params.get('lr_wsd_decay_style')
+        if wsd_style:
+            wsd_decay_line += "\n    --lr-wsd-decay-style " + str(wsd_style) + " \\"
 
     # Build data path scanning logic
+    # If dir_weights is empty/missing or doesn't match data_dirs length, use pure mixing
+    dir_weights = params.get("dir_weights") or []
+    use_weights = len(dir_weights) == len(params["data_dirs"]) and len(dir_weights) > 0
     data_scan_lines = []
-    for i, (d, w) in enumerate(zip(params["data_dirs"], params["dir_weights"])):
+    for i, d in enumerate(params["data_dirs"]):
+        w = dir_weights[i] if use_weights and i < len(dir_weights) else None
+        if use_weights:
+            weight_comment = f" (weight={w})"
+            weight_calc = f'        per_file_weight=$(echo "scale=6; {w} / $count" | bc)\n'
+            weight_echo = 'weight=${per_file_weight} '
+            data_path_fmt = '${DATA_PATH} ${per_file_weight} ${prefix}'
+        else:
+            weight_comment = ""
+            weight_calc = ""
+            weight_echo = ""
+            data_path_fmt = '${DATA_PATH} ${prefix}'
         data_scan_lines.append(f'''
-# Data dir: {d} (weight={w})
+# Data dir: {d}{weight_comment}
 SUB_DIR="${{BASE_DATA_DIR}}/{d}"
 if [ -d "$SUB_DIR" ]; then
     count=0
@@ -655,10 +677,9 @@ if [ -d "$SUB_DIR" ]; then
         [ -f "${{prefix}}.idx" ] && prefixes+=("$prefix") && count=$((count+1))
     done < <(find "$SUB_DIR" -name "*.bin" | sed 's/\\.bin$//' | sort)
     if [ $count -gt 0 ]; then
-        per_file_weight=$(echo "scale=6; {w} / $count" | bc)
-        for prefix in "${{prefixes[@]}}"; do
-            echo "  [found] weight=${{per_file_weight}} $(basename $prefix)"
-            DATA_PATH="${{DATA_PATH}} ${{per_file_weight}} $prefix"
+{weight_calc}        for prefix in "${{prefixes[@]}}"; do
+            echo "  [found] {weight_echo}$(basename $prefix)"
+            DATA_PATH="{data_path_fmt}"
         done
     else
         echo "  [warn] {d}: no bin/idx pairs found"
@@ -1080,6 +1101,9 @@ def main():
         with open(args.config) as f:
             overrides = yaml.safe_load(f)
         params.update(overrides)
+        # If YAML overrides data_dirs but not dir_weights, clear stale dir_weights from DEFAULTS
+        if "data_dirs" in overrides and "dir_weights" not in overrides:
+            params["dir_weights"] = []
 
     # Apply template overrides from CLI args
     if args.model_preset:
@@ -1162,9 +1186,11 @@ def main():
                     print(f"  -> Using --load {params['ckpt_load_dir']} (forced resume)")
 
     # ============================================================
-    # Interactive wizard (if not --no-confirm)
+    # Interactive wizard (skip if --config, --no-confirm, or --dry-run)
+    # --config means user already specified all settings in YAML
     # ============================================================
-    if not args.no_confirm:
+    skip_wizard = args.no_confirm or args.dry_run or (args.config is not None)
+    if not skip_wizard:
         edit_params_interactive(params, selected_machines, world_size, args)
 
     # ============================================================
@@ -1346,7 +1372,7 @@ def main():
         print(f"  {C['yellow']}WARNING: Training process not detected on master.{C['reset']}")
         print(f"  Check logs: tail -f {log_files[0]}")
 
-    # Offer monitoring
+    # Offer monitoring (auto-start when --no-confirm, prompt otherwise)
     print(f"\n{C['bold']}Step 11: Monitoring{C['reset']}")
     print(f"  Training launched successfully on {n_nodes} nodes.")
     print(f"  Log files:")
@@ -1365,7 +1391,15 @@ def main():
                 print(f"\n{C['yellow']}Monitoring stopped. Training continues in background.{C['reset']}")
                 print(f"  Resume monitoring: python3 {os.path.join(SCRIPT_DIR, 'monitor.py')} {log_files[0]}")
     else:
-        print(f"\n  Monitor manually: python3 {os.path.join(SCRIPT_DIR, 'monitor.py')} {log_files[0]}")
+        # --no-confirm: auto-start monitoring
+        print(f"\n  {C['cyan']}Auto-starting real-time monitoring (--no-confirm)...{C['reset']}")
+        from monitor import TrainingMonitor
+        monitor = TrainingMonitor(selected_machines, log_files, params)
+        try:
+            monitor.run()
+        except KeyboardInterrupt:
+            print(f"\n{C['yellow']}Monitoring stopped. Training continues in background.{C['reset']}")
+            print(f"  Resume monitoring: python3 {os.path.join(SCRIPT_DIR, 'monitor.py')} {log_files[0]}")
 
 
 if __name__ == "__main__":

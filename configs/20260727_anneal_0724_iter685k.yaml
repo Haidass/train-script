@@ -1,0 +1,112 @@
+_meta:
+  created: '2026-07-27 03:30:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+  experiment: 'Annealing: resume from iter 685000, 20B decay with targeted data mix'
+
+# Model architecture: 30L/576H/9H/3GQA, vocab 64k, tied embeddings, ~143M params
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+# Training template & LR scheduler
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+# Tokenizer (v3_64k, 61120 actual vocab, padded to 64000)
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+# Parallelism: 8 nodes x 8 NPUs = 64 DP ranks (must match original for --use-distributed-optimizer)
+tp: 1
+pp: 1
+npus_per_node: 8
+
+# Batch size (same as original)
+mbs: 2
+gbs: 128
+
+# LR schedule: same as original 400B run
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 76294
+# Decay = 38147 iters × 524288 tokens/iter = 20.0B tokens
+wsd_decay_iters: 38147
+
+# Resume from iter 685000 — only the decay (annealing) phase runs.
+# Scheduler math:
+#   train_iters = 685000 + 38147 = 723147
+#   wsd_anneal_start = 723147 - 38147 = 685000
+#   At iter 685000: decay ratio = 0.0, LR = peak (3e-4)
+#   At iter 723147: decay ratio = 1.0, LR = min_lr (3e-5)
+#   Total annealing tokens: 38147 × 524288 = 20.0B
+train_iters: 723147
+target_tokens_b: 0
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/0724-anneal
+ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
+
+# Annealing data mix (20B total)
+# ─────────────────────────────────────────────────────────────────
+# Dataset              Weight  ~Tokens  Available  Repeat  Target
+# math_all              0.35    7.0B   16.72B    0.42x   Arithmetic, MMLU-math
+#   = cci4_math-high-T0 (15.36B) + cosmopedia-auto-math-text-L1 (1.36B)
+# ultrafineweb-en-T0    0.25    5.0B  724.0B    0.01x   HellaSwag, PIQA
+# cci4-stack             0.20    4.0B   20.85B    0.19x   HellaSwag, OpenBookQA
+# cci4-wiki-L1          0.15    3.0B   27.86B    0.11x   MMLU, OpenBookQA
+# minimind-pretrain-t2t 0.03    0.6B    2.07B    0.29x   Chinese tokenizer coverage
+# wiki_how_all          0.015   0.3B    0.33B    0.91x   HellaSwag, OpenBookQA
+#   = wikihow_qa (0.16B) + cosmopedia-wikihow-L1 (0.17B)
+# benchmarks_data       0.005  0.1B   0.007B  14.3x   Benchmark injection (agieval, arc,
+#   arithmath, ceval, cmmlu, hellaswag, mmlu, openbookqa, piqa, winogrande)
+# ─────────────────────────────────────────────────────────────────
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/math_all
+- GEN/ultrafineweb-en-T0
+- GEN/cci4-stack
+- GEN/cci4-wiki-L1
+- GEN/minimind-pretrain-t2t
+- GEN/wiki_how_all
+- GEN/benchmarks_data
+dir_weights:
+- '0.35'
+- '0.25'
+- '0.20'
+- '0.15'
+- '0.03'
+- '0.015'
+- '0.005'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-anneal-0724-iter685k
+
+# Distributed
+master_port: 26012
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

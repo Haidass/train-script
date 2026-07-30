@@ -57,17 +57,19 @@ def validate_batch_arithmetic(params, model, ctx) -> List[Rule]:
             f"world_size ({world_size}) not divisible by TP*PP ({tp*pp}). "
             f"DP = {world_size}/{tp*pp} = {world_size/(tp*pp):.1f} (not integer)."))
 
-    expected_gbs = mbs * dp
-    if gbs != expected_gbs:
+    # GBS must be divisible by MBS * DP (num_micro_batches = GBS / (MBS * DP) must be integer)
+    micro_batch_per_rank = mbs * dp
+    if gbs % micro_batch_per_rank != 0:
         rules.append(("error", "batch",
-            f"GBS ({gbs}) != MBS * DP ({mbs} * {dp} = {expected_gbs}). "
-            f"Global batch size must equal micro_batch_size * data_parallel_size. "
-            f"Either set GBS={expected_gbs}, or adjust MBS/TP/PP/world_size."))
-
-    if gbs % mbs != 0:
-        rules.append(("error", "batch",
-            f"GBS ({gbs}) not divisible by MBS ({mbs}). "
-            f"num_micro_batches = GBS/MBS = {gbs/mbs:.1f} (must be integer)."))
+            f"GBS ({gbs}) not divisible by MBS * DP ({mbs} * {dp} = {micro_batch_per_rank}). "
+            f"num_micro_batches = GBS / (MBS*DP) = {gbs/micro_batch_per_rank:.1f} (must be integer). "
+            f"Either set GBS to a multiple of {micro_batch_per_rank}, or adjust MBS/TP/PP/world_size."))
+    else:
+        num_micro_batches = gbs // micro_batch_per_rank
+        if num_micro_batches > 32:
+            rules.append(("warning", "batch",
+                f"num_micro_batches = GBS / (MBS*DP) = {num_micro_batches} (large). "
+                f"Each rank processes {num_micro_batches} micro-batches per iteration."))
 
     # Warn if DP is very large
     if dp > 64:
@@ -257,21 +259,23 @@ def validate_data_config(params, model, ctx) -> List[Rule]:
             "No data directories specified. Training needs at least one dataset."))
         return rules
 
-    if len(data_dirs) != len(dir_weights):
-        rules.append(("error", "data",
-            f"Number of data_dirs ({len(data_dirs)}) != dir_weights ({len(dir_weights)}). "
-            f"Each data directory must have a corresponding weight."))
+    # dir_weights is optional — if not provided, pure mixing (equal probability per file)
+    if len(dir_weights) > 0:
+        if len(data_dirs) != len(dir_weights):
+            rules.append(("error", "data",
+                f"Number of data_dirs ({len(data_dirs)}) != dir_weights ({len(dir_weights)}). "
+                f"Each data directory must have a corresponding weight, or omit dir_weights for pure mixing."))
 
-    # Check weights sum to ~1.0
-    try:
-        total_weight = sum(float(w) for w in dir_weights)
-        if abs(total_weight - 1.0) > 0.05:
-            rules.append(("warning", "data",
-                f"Weights sum to {total_weight:.3f} (expected ~1.0). "
-                f"Megatron will still work but data ratio will be off."))
-    except ValueError:
-        rules.append(("error", "data",
-            f"Invalid weight values: {dir_weights}. All weights must be numeric."))
+        # Check weights sum to ~1.0
+        try:
+            total_weight = sum(float(w) for w in dir_weights)
+            if abs(total_weight - 1.0) > 0.05:
+                rules.append(("warning", "data",
+                    f"Weights sum to {total_weight:.3f} (expected ~1.0). "
+                    f"Megatron will still work but data ratio will be off."))
+        except ValueError:
+            rules.append(("error", "data",
+                f"Invalid weight values: {dir_weights}. All weights must be numeric."))
 
     # Check data_info from inspector if available
     data_info = ctx.get("data_info", {})

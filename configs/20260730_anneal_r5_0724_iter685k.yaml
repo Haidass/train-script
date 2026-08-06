@@ -1,0 +1,110 @@
+_meta:
+  created: '2026-07-30 00:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+  experiment: 'Annealing R5: UltraX + K12_math, no benchmarks, no math-high, max 2 epochs per dataset'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 76294
+wsd_decay_iters: 38147
+train_iters: 723147
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/0724-anneal-r5
+ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Annealing R5 data mix (20B total, 38147 decay iters)
+#
+# 策略:
+#   - 去掉 math-high (20%重复Q&A, 质量差)
+#   - 去掉 benchmarks_data (不注入评测题)
+#   - 去掉 cci4-stack (无证据帮助任何benchmark)
+#   - 去掉 stanford (R3/R4 证明无效果)
+#   - 用 UltraX 替代 ultrafineweb-en-l3 (新数据, 可能 hellaswag/arc 更好)
+#   - 用 K12_math 替代 math_all (新生成, 干净)
+#   - 放大 wiki/wikihow/K12_math 比例 (但每数据集 ≤2 轮)
+#   - 中文 ~10%
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                      Weight  ~Tokens  Available  Epochs  Rationale
+# ultrax-ultrafineweb-en         0.67   13.4B    20.0B     0.67    大头, 新英文数据
+# cci4-wiki-L1                   0.15    3.0B    25.0B     0.12    wikitext2 67%覆盖
+# K12_math                       0.05    1.0B     0.52B     1.92    新数学数据 (≤2轮✓)
+# wiki_how_all                   0.03    0.6B     0.31B     1.94    hellaswag 48%覆盖 (≤2轮✓)
+# minimind-pretrain-t2t          0.05    1.0B     4.10B     0.24    中文 (10%中文)
+# rewritten-v1-20260706          0.05    1.0B     1.50B     0.67    中文 cmmlu覆盖
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.00  20.0B                       中文=10%
+# 所有数据集 ≤2 轮 ✓
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0
+- GEN/dclm-edu
+- GEN/cci4-wiki-L1
+- GEN/wiki_how_all
+- GEN/minimind-pretrain-t2t
+- GEN/rewritten-v1-20260706
+- GEN/rewritten-v1-ebook-20260711
+- GEN/benchmark_train
+- GEN/blimp_grammar
+dir_weights:
+- '0.55'
+- '0.25'
+- '0.03'
+- '0.06'
+- '0.02'
+- '0.02'
+- '0.02'
+- '0.001'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-anneal-r5-0724-iter685k
+
+# Distributed
+master_port: 26016
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

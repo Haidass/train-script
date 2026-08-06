@@ -658,17 +658,42 @@ def generate_node_script(node_rank, machine, params, selected_machines,
     for i, d in enumerate(params["data_dirs"]):
         w = dir_weights[i] if use_weights and i < len(dir_weights) else None
         if use_weights:
-            weight_comment = f" (weight={w})"
-            weight_calc = f'        per_file_weight=$(echo "scale=6; {w} / $count" | bc)\n'
-            weight_echo = 'weight=${per_file_weight} '
-            data_path_fmt = '${DATA_PATH} ${per_file_weight} ${prefix}'
+            # Size-proportional: each file's weight = dir_weight * (file_size / total_size)
+            data_scan_lines.append(f'''
+# Data dir: {d} (weight={w}, size-proportional)
+SUB_DIR="${{BASE_DATA_DIR}}/{d}"
+if [ -d "$SUB_DIR" ]; then
+    count=0
+    prefixes=()
+    file_sizes=()
+    total_size=0
+    while read -r prefix; do
+        if [ -f "${{prefix}}.idx" ]; then
+            prefixes+=("$prefix")
+            fsize=$(stat -L -c%s "${{prefix}}.bin")
+            file_sizes+=("$fsize")
+            total_size=$((total_size + fsize))
+            count=$((count+1))
+        fi
+    done < <(find "$SUB_DIR" -name "*.bin" | sed 's/\\.bin$//' | sort)
+    if [ $count -gt 0 ]; then
+        for idx in "${{!prefixes[@]}}"; do
+            prefix="${{prefixes[$idx]}}"
+            fsize="${{file_sizes[$idx]}}"
+            per_file_weight=$(echo "scale=6; {w} * $fsize / $total_size" | bc)
+            echo "  [found] weight=${{per_file_weight}} $(basename $prefix) (${{fsize}} bytes)"
+            DATA_PATH="${{DATA_PATH}} ${{per_file_weight}} ${{prefix}}"
+        done
+    else
+        echo "  [warn] {d}: no bin/idx pairs found"
+    fi
+else
+    echo "  [skip] {d}: directory not found"
+fi
+''')
         else:
-            weight_comment = ""
-            weight_calc = ""
-            weight_echo = ""
-            data_path_fmt = '${DATA_PATH} ${prefix}'
-        data_scan_lines.append(f'''
-# Data dir: {d}{weight_comment}
+            data_scan_lines.append(f'''
+# Data dir: {d}
 SUB_DIR="${{BASE_DATA_DIR}}/{d}"
 if [ -d "$SUB_DIR" ]; then
     count=0
@@ -677,9 +702,9 @@ if [ -d "$SUB_DIR" ]; then
         [ -f "${{prefix}}.idx" ] && prefixes+=("$prefix") && count=$((count+1))
     done < <(find "$SUB_DIR" -name "*.bin" | sed 's/\\.bin$//' | sort)
     if [ $count -gt 0 ]; then
-{weight_calc}        for prefix in "${{prefixes[@]}}"; do
-            echo "  [found] {weight_echo}$(basename $prefix)"
-            DATA_PATH="{data_path_fmt}"
+        for prefix in "${{prefixes[@]}}"; do
+            echo "  [found] $(basename $prefix)"
+            DATA_PATH="${{DATA_PATH}} ${{prefix}}"
         done
     else
         echo "  [warn] {d}: no bin/idx pairs found"

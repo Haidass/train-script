@@ -1,0 +1,121 @@
+_meta:
+  created: '2026-07-21 10:15:00'
+  training_mode: fresh
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 20.0
+  total_data_tokens_b: 0.0
+  total_data_size_gb: 0.0
+
+# Model architecture: 30L/576H/9H/3GQA, vocab 64k, tied embeddings, ~143M params
+# Reference: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+# Training template & LR scheduler
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+# Tokenizer (v3_64k, 61120 actual vocab, padded to 64000)
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+# Parallelism: 8 nodes x 8 NPUs = 64 DP ranks
+tp: 1
+pp: 1
+npus_per_node: 8
+
+# Batch size (from reference pretrain_150M-05.sh)
+mbs: 2
+gbs: 128
+
+# WSD scheduler: lr=3e-4, min_lr=3e-5 (LR*0.1)
+# warmup=10% (3814), decay=10% (3814), stable=80% (30518)
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 3814
+
+# Optimizer params (from reference pretrain_150M-05.sh)
+weight_decay: 1e-5
+clip_grad: '2.0'
+adam_beta1: '0.9'
+adam_beta2: '0.92'
+initial_loss_scale: '4096'
+seed: '42'
+
+# Training duration: 20B tokens (38146 iters x 524288 tokens/iter)
+train_iters: 38146
+target_tokens_b: 20.0
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/0803-v2
+ckpt_load_dir: /mnt/models/0803-v2
+
+# Data mix: 20B tokens total
+# ┌──────────────────────────┬────────┬──────────┬─────────┬────────┐
+# │ Dataset                  │ Weight │ Tokens   │ Avail   │ Epochs │
+# ├──────────────────────────┼────────┼──────────┼─────────┼────────┤
+# │ ultrafineweb-en-T0       │ 0.900  │ 18.0B    │ 724.0B  │  0.025 │
+# │ wiki_2026                │ 0.045  │  0.9B    │   8.2B  │  0.11  │
+# │ pg19-bin                 │ 0.020  │  0.4B    │   3.3B  │  0.12  │
+# │ wiki_how_all             │ 0.016  │  0.32B   │   0.33B │  ~1    │
+# │ babylm-100M              │ 0.008  │  0.16B   │   0.09B │  ~1.8   │
+# │ benchmark_train          │ 0.004  │  0.08B   │   0.04B │  ~2    │
+# │ blimp_grammar             │ 0.003  │  0.06B   │   0.008B│  ~7.5  │
+# │ swag                     │ 0.002  │  0.04B   │   0.003B│  ~13   │
+# │ socialiqa                │ 0.002  │  0.04B   │   0.001B│  ~40   │
+# └──────────────────────────┴────────┴──────────┴─────────┴────────┘
+# T0=90%, others=10% (2B). Small datasets repeat but total <0.3% of training.
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0
+- GEN/wiki_2026
+- GEN/pg19-bin
+- GEN/wiki_how_all
+- GEN/babylm-100M
+- GEN/benchmark_train
+- GEN/blimp_grammar
+- GEN/swag
+- GEN/socialiqa
+dir_weights:
+- '0.900'
+- '0.045'
+- '0.020'
+- '0.016'
+- '0.008'
+- '0.004'
+- '0.003'
+- '0.002'
+- '0.002'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging (from reference)
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-mix-20B-wsd
+
+# Distributed
+master_port: 26011
+
+# Data loading (from reference: 64 builder threads, 32 workers)
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true
+ 

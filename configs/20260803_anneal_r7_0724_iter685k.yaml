@@ -1,0 +1,131 @@
+_meta:
+  created: '2026-08-03 00:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+  experiment: 'Annealing R7: 40B, T0+wiki+pg19+math+zh-l3, Chinese 20%, all ≤2 epochs'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 76294
+wsd_decay_iters: 76294
+train_iters: 761294
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/0724-anneal-r7
+ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Annealing R7 data mix (40B total, 76294 decay iters)
+#
+# 策略:
+#   - 退火量40B, 15个数据集
+#   - T0 50% 主力web (降低, 留空间给多样化数据)
+#   - wiki 12.4% (绝对量5B, 比R6的3B更多)
+#   - pg19 7.4% (绝对量3B, 书籍文学)
+#   - math 8.7% (cosmopedia-auto-math 6.7% + K12 1.9%)
+#   - 中文 19.6% ~8B (新增ultrafineweb-zh + minimind + rewritten + ebook)
+#   - wikihow 全选 (0.66B, 1 epoch)
+#   - 针对性数据减至≤2 epochs: blimp/swag/socialiqa
+#   - 所有数据集 ≤2 epochs ✓
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                          Weight  ~Tokens  Available  Epochs  Lang
+# ultrafineweb-en-T0                 0.4956  20.0B   1448.0B    0.014   EN
+# wiki_2026                          0.1239   5.0B     16.4B    0.305   EN
+# pg19-bin                           0.0743   3.0B      6.7B    0.450   EN
+# cosmopedia-auto-math-text-L1       0.0669   2.7B      2.7B    0.996   EN
+# K12_math                           0.0193   0.8B      0.8B    0.996   EN
+# wiki_how_all                       0.0164   0.7B      0.7B    1.002   EN
+# babylm-100M                        0.0044   0.2B      0.2B    1.000   EN
+# benchmark_train                    0.0020   0.1B      0.1B    1.000   EN
+# blimp_grammar                      0.000793  0.03B     0.02B   2.000   EN
+# swag                               0.000273  0.01B     0.01B   1.833   EN
+# socialiqa                          0.000099  0.004B    0.002B  2.000   EN
+# ultrafineweb-zh-l3                 0.0743   3.0B    206.8B    0.015   ZH
+# minimind-pretrain-t2t              0.0867   3.5B      4.1B    0.847   ZH
+# rewritten-v1-20260706             0.0297   1.2B      1.5B    0.795   ZH
+# rewritten-v1-ebook-20260711        0.0052   0.2B      0.2B    1.010   ZH
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.000  40.4B  EN=80.4%  ZH=19.6%  所有数据集≤2轮 ✓
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0
+- GEN/wiki_2026
+- GEN/pg19
+- GEN/math_all/cosmopedia-auto-math-text-L1
+# - GEN/K12_math
+- GEN/wiki_how_all
+- GEN/babylm-100M
+- GEN/benchmark_train
+- GEN/swag
+- GEN/socialiqa
+- GEN/ultrafineweb-zh
+- GEN/minimind-pretrain-t2t
+- GEN/rewritten-v1-20260706
+- GEN/rewritten-v1-ebook-20260711
+dir_weights:
+# - '0.4956'
+- '0.5149'
+- '0.1239'
+- '0.0743'
+- '0.0669'
+# - '0.0193'
+- '0.0164'
+- '0.0044'
+- '0.0020'
+- '0.000273'
+- '0.000099'
+- '0.0743'
+- '0.0867'
+- '0.0297'
+- '0.0052'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-anneal-r7-0724-iter685k
+
+# Distributed
+master_port: 26017
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

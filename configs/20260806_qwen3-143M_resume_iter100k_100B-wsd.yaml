@@ -1,0 +1,110 @@
+_meta:
+  created: '2026-08-06 03:10:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+
+# Model architecture: 30L/576H/9H/3GQA, vocab 64k, tied embeddings, ~143M params
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD scheduler: lr=3e-4, min_lr=3e-5 (LR*0.1)
+# Resume from iter 100000 (52.4B trained), continue 100B (190734 new iters)
+# Phase breakdown:
+#   Warmup:  0 → 76294      (40.0B, already completed in previous run)
+#   Stable:  100000 → 252587 (80.0B new, 152587 iters)
+#   Decay:   252587 → 290734 (20.0B, 38147 iters)
+#   Total new: 190734 iters = 100.0B
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 76294
+wsd_decay_iters: 38147
+
+# Optimizer params (same as 0724 400B pretraining)
+weight_decay: 1e-5
+clip_grad: '2.0'
+adam_beta1: '0.9'
+adam_beta2: '0.92'
+initial_loss_scale: '4096'
+seed: '42'
+
+# Training duration: iter 100000 → 290734 (100B new tokens)
+train_iters: 290734
+target_tokens_b: 0
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0806-100b
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0724-load-iter100k
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Data mix (100B target, 5 datasets)
+# 英文部分 finepdfs-edu:dclm:ultrafineweb-en-T0-hq = 30:28:20 (归一化到81%)
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                Weight   ~Tokens  Available  Epochs  Lang
+# finepdfs-edu            0.3115  31.2B     41.6B    0.749   EN   PDF教育数据
+# dclm                    0.2908  29.1B     35.6B    0.817   EN   blog+news+forum
+# ultrafineweb-en-T0-hq   0.2077  20.8B     65.6B    0.317   EN   高质量web(>=0.9)
+# ultrafineweb-zh         0.1500  15.0B    266.7B    0.056   ZH   中文(主力)
+# wiki_2026               0.0400   4.0B     16.4B    0.244   EN   Wikipedia 2026
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.0000  100.0B  EN=81.0%  ZH=15.0%  Wiki=4.0%  所有数据<1 epoch ✓
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/finepdfs-edu
+- GEN/dclm
+- GEN/ultrafineweb-en-T0-hq
+- GEN/ultrafineweb-zh
+- GEN/wiki_2026
+dir_weights:
+- '0.3115'
+- '0.2908'
+- '0.2077'
+- '0.1500'
+- '0.0400'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-resume-iter100k-100B-wsd
+
+# Distributed
+master_port: 26018
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

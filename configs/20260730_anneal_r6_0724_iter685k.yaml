@@ -1,0 +1,100 @@
+_meta:
+  created: '2026-07-30 00:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+  experiment: 'Annealing R6: UltraX50% + cosmopedia + wiki + blimp_grammar, symlink mix, all ≤1 epoch'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 76294
+wsd_decay_iters: 38147
+train_iters: 723147
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/0724-anneal-r6
+ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Annealing R6 data mix — symlink approach (no dir_weights)
+#
+# 策略:
+#   - 单目录软链接混合, 不用 dir_weights
+#   - 各数据集 ≤1 epoch (总量19.96B, 训练20B → ~100%数据被看到)
+#   - UltraX 主力 ~50%
+#   - 加入 cosmopedia stanford + web-samples-v2 优质数据
+#   - 保留 blimp_grammar (BLiMP针对性语法)
+#   - 少量 benchmark_train
+#   - 中文 ~14%
+#
+# ─────────────────────────────────────────────────────────────────
+# Symlink dir: GEN/r6_mix/ (11 bin + 11 idx)
+# ─────────────────────────────────────────────────────────────────
+# Symlink                          Source dataset                  ~Tokens   Ratio
+# ultrax_s0_cleaned_content_doc    ultrax-ultrafineweb-en s0       10.03B    50.2%
+# wiki_s2_text_document            cci4-wiki-L1 s2                  3.00B    15.0%
+# webv2_s1_text_document           cosmopedia-web-samples-v2 s1      2.85B    14.3%
+# stanford_s0_text_document        cosmopedia-stanford-L1 s0         0.94B     4.7%
+# minimind_s0_text_document        minimind-pretrain-t2t s0         1.97B     9.9%
+# rewritten_s0_text_document       rewritten-v1-20260706 s0          0.72B     3.6%
+# wikihow_l1_s0_text_document     wiki_how_all cosmopedia-wikihow   0.16B     0.8%
+# wikihow_qa_s0_text_document     wiki_how_all wikihow_qa           0.15B     0.8%
+# rewritten_ebook_s0_text_doc     rewritten-v1-ebook-20260711 s0    0.10B     0.5%
+# bench_s0_text_document           benchmark_train s0                0.04B     0.2%
+# blimp_s0_text_document           blimp_grammar s0                  0.01B     0.1%
+# ─────────────────────────────────────────────────────────────────
+# 合计: 19.97B  UltraX=50.2%  Cosmopedia=19.0%  Wiki=15.0%  中文=14.0%
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/r6_mix
+dir_weights:
+- '1.0'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-anneal-r6-0724-iter685k
+
+# Distributed
+master_port: 26017
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

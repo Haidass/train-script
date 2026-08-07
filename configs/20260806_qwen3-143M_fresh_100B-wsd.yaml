@@ -30,23 +30,23 @@ npus_per_node: 8
 mbs: 2
 gbs: 128
 
-# WSD scheduler: lr=3e-4, min_lr=3e-5 (LR*0.1)
+# WSD scheduler: lr=3e-4, min_lr=0 (decay to 0)
 # Fresh training 100B (190734 iters)
 # Phase breakdown:
-#   Warmup:  0 → 38147      (20.0B)
-#   Stable:  38147 → 171661 (70.0B, 133514 iters)
-#   Decay:   171661 → 190734 (10.0B, 19073 iters, wsd-short-decay 10%)
+#   Warmup:  0 → 19073      (10.0B)
+#   Stable:  19073 → 152588  (70.0B, 133515 iters)
+#   Decay:   152588 → 190734 (20.0B, 38146 iters)
 lr: 3e-4
-min_lr: 3e-5
+min_lr: 0
 lr_decay_style: WSD
-lr_warmup_iters: 38147
-wsd_decay_iters: 19073
+lr_warmup_iters: 19073
+wsd_decay_iters: 38146
 
 # Optimizer params (same as 0724 400B pretraining)
 weight_decay: 1e-5
 clip_grad: '2.0'
 adam_beta1: '0.9'
-adam_beta2: '0.92'
+adam_beta2: '0.95'
 initial_loss_scale: '4096'
 seed: '42'
 
@@ -55,7 +55,7 @@ train_iters: 190734
 target_tokens_b: 0
 
 # Checkpoint
-ckpt_save_dir: /mnt/models/00_TRAIN_RES/0806-fresh-100b
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0806-fresh-100b-new
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Data mix (100B target, 4 datasets, fresh training)
@@ -74,12 +74,12 @@ base_data_dir: /mnt/models/DATA_BIN
 data_dirs:
 - GEN/ultrafineweb-en-T0-hq
 - GEN/dclm
-- GEN/math_all
+- GEN/finemath-4plus
 - GEN/ultrafineweb-zh
 dir_weights:
-- '0.50'
-- '0.35'
-- '0.05'
+- '0.53'
+- '0.36'
+- '0.01'
 - '0.10'
 data_cache_path: /mnt/models/dataset_cache_gen
 

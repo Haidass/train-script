@@ -39,7 +39,7 @@ MODEL_TEMPLATES = {
         "num_query_groups": 4,         # GQA: 4 KV groups for 12 heads
         "max_position_embeddings": 4096,
         "padded_vocab_size": 73440,    # MiniCPM tokenizer
-        "rotary_base": 1000000,
+        "rotary_base": 100000,
         "make_vocab_size_divisible_by": 1,
         "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
         "norm_epsilon": "1e-6",
@@ -64,7 +64,7 @@ MODEL_TEMPLATES = {
         "num_query_groups": 3,         # GQA: 3 KV groups for 9 heads (9/3=3)
         "max_position_embeddings": 4096,
         "padded_vocab_size": 64000,    # tokenizer_sp_v3_64k (actual 61120, padded)
-        "rotary_base": 1000000,
+        "rotary_base": 100000,
         "make_vocab_size_divisible_by": 1,
         "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
         "norm_epsilon": "1e-6",
@@ -89,7 +89,7 @@ MODEL_TEMPLATES = {
         "num_query_groups": 8,         # GQA: 8 KV groups for 16 heads
         "max_position_embeddings": 4096,
         "padded_vocab_size": 151936,   # Qwen3 tokenizer
-        "rotary_base": 1000000,
+        "rotary_base": 100000,
         "make_vocab_size_divisible_by": 1,
         "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
         "norm_epsilon": "1e-6",
@@ -114,7 +114,7 @@ MODEL_TEMPLATES = {
         "num_query_groups": 8,
         "max_position_embeddings": 4096,
         "padded_vocab_size": 151936,
-        "rotary_base": 1000000,
+        "rotary_base": 100000,
         "make_vocab_size_divisible_by": 1,
         "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
         "norm_epsilon": "1e-6",
@@ -139,7 +139,7 @@ MODEL_TEMPLATES = {
         "num_query_groups": 8,
         "max_position_embeddings": 4096,
         "padded_vocab_size": 151936,
-        "rotary_base": 1000000,
+        "rotary_base": 100000,
         "make_vocab_size_divisible_by": 1,
         "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
         "norm_epsilon": "1e-6",
@@ -164,7 +164,7 @@ MODEL_TEMPLATES = {
         "num_query_groups": 8,
         "max_position_embeddings": 4096,
         "padded_vocab_size": 151936,
-        "rotary_base": 1000000,
+        "rotary_base": 100000,
         "make_vocab_size_divisible_by": 1,
         "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
         "norm_epsilon": "1e-6",

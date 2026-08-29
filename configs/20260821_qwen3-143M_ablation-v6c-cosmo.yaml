@@ -1,0 +1,101 @@
+_meta:
+  created: '2026-08-21 05:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 50.0
+  experiment: 'v6c: resume, 50B, 用cosmopedia替换l3, 测试不同合成类型, 无退火'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 0
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+train_iters: 831078
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/ablation-v6c-cosmo
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# v6c: 用cosmopedia-web-v1替换l3, 保持合成总量40%
+#   合成类型: l3-qa + cosmopedia (vs v4的 l3-qa + l3)
+#   问题: cosmopedia是否比l3更适合作为第二合成源?
+#         v3用cosmopedia时HS有微弱提升(+0.9pp/136B)
+# ─────────────────────────────────────────────────────────────────
+# Dataset                      Weight   说明
+# ultrafineweb-en-T0-hq        0.184   不变
+# ultrafineweb-en-l3-qa        0.220   不变, 保留QA合成
+# cosmopedia-web-samples-v1    0.180   新增, 替换l3
+# dclm                         0.123   不变
+# finemath-4plus               0.030   不变
+# ultrafineweb-zh              0.263   不变
+# ─────────────────────────────────────────────────────────────────
+# 合成: 40.0% (l3-qa 22% + cosmopedia 18%)
+# 对比v4: 合成40% (l3-qa 22% + l3 18%) → 只换合成类型
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/ultrafineweb-en-l3-qa
+- GEN/cosmopedia-web-samples-v1
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.184'
+- '0.220'
+- '0.180'
+- '0.123'
+- '0.030'
+- '0.263'
+data_cache_path: /mnt/models/dataset_cache_ablation_v6c
+
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v6c-cosmo
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

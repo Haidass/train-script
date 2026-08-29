@@ -1,0 +1,116 @@
+_meta:
+  created: '2026-08-20 14:30:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 20.0
+  experiment: 'Stage 2-decay: resume from iter545000, 20B decay, T0-hq+DCLM+misc+zh15%+hs_syn1%'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD: 直接进入decay阶段
+#   全局: Warmup 0→7629 (4B), Stable 7629→545000 (已完成), Decay 545000→583146 (20B)
+#   本阶段: 545000→583146, 全部为decay, lr从1.5e-3 cosine→0
+#   decay_start = train_iters - wsd_decay_iters = 583146 - 38146 = 545000 (恰为当前ckpt)
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 38146
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# 直接跑decay: 从iter545000开始, 20B (38146 iters)
+train_iters: 583146
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0813-fresh-386b-stage2-decay
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 数据混合: 仿照 20260810_qwen3-143M_ultrafineweb-en-T0-hq_dclm_188146it.yaml
+# 调整: 中文(ultrafineweb-zh) 3%→15%, 新增 hs_syn 1%
+# 非中文非hs_syn部分按原比例等比缩放 (0.97→0.84, scale=0.8660)
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                  Weight   Tokens   Available  Epochs  Lang
+# ultrafineweb-en-T0-hq    0.4329    8.66B   241.57B    0.036   EN   高质量web(>=0.9)
+# dclm                     0.2858    5.72B   127.87B    0.045   EN   blog+news+forum
+# finemath-4plus           0.0260    0.52B    11.41B    0.046   EN   数学
+# wiki_2026                0.0433    0.87B     8.20B    0.106   EN   百科
+# wikihow_qa               0.0173    0.35B     0.16B    2.16    EN   问答(重复2.2x)
+# minimind-pretrain-t2t   0.0260    0.52B     2.07B    0.251   EN   t2t
+# rewritten-v1-20260706   0.0087    0.17B     0.76B    0.229   EN   改写
+# ultrafineweb-zh         0.1500    3.00B   133.34B    0.022   ZH   中文(提升至15%)
+# hs_syn                   0.0100    0.20B     0.05B    4.00    EN   HellSwag合成(重复4x)
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.0000  20.0B
+# 注意: hs_syn仅0.05B, 在20B decay中重复4x, 退火阶段可接受
+# 注意: wikihow_qa仅0.16B, 重复2.2x
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/wiki_2026
+- GEN/wikihow_qa
+- GEN/minimind-pretrain-t2t
+- GEN/ultrafineweb-zh
+- GEN/rewritten-v1-20260706
+- GEN/hs_syn
+dir_weights:
+- '0.4329'
+- '0.2858'
+- '0.0260'
+- '0.0433'
+- '0.0173'
+- '0.0260'
+- '0.1500'
+- '0.0087'
+- '0.0100'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-386b-stage2-decay
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

@@ -1,0 +1,86 @@
+_meta:
+  created: '2026-08-20 11:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  world_size: 8
+  target_tokens_b: 100.0
+  experiment: 'Stage 2-v4 bs16: resume from iter620000, GBS=16, 1 node, 无退火'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametures.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 1
+gbs: 16
+
+# WSD: warmup已完成, stable阶段继续, 无退火
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 0
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# checkpoint consumed_train_samples = 620000 * 128 = 79,360,000 (GBS=128时保存)
+# GBS=16时 total_samples = train_iters * 16
+# 需要 total_samples > 79,360,000 → train_iters > 4,960,000
+# 100B new tokens = 1,525,878 iters → 停在 iter 2,145,878
+# train_iters=7,000,000 留足余量 (total=112M, remaining=32.6M samples=2,040,000 iters)
+train_iters: 7000000
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-bs16
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Stage 2-v4 data mix (same as original)
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/ultrafineweb-en-l3-qa
+- GEN/ultrafineweb-en-l3
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.184'
+- '0.220'
+- '0.180'
+- '0.123'
+- '0.030'
+- '0.263'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-386b-stage2-v4-bs16
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 8
+num_workers: 4
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

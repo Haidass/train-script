@@ -1,0 +1,116 @@
+_meta:
+  created: '2026-08-11 00:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0
+  experiment: 'Annealing: 20B decay from 0806-fresh-100b iter150k, hellaswag_synth+wiki/wikihow_qa, all<1epoch'
+
+# Model architecture: 30L/576H/9H/3GQA, vocab 64k, tied embeddings, ~143M params
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD scheduler: lr=3e-4, min_lr=3e-5 (decay to 10%)
+# Resume from iter 150000 (退火前最后一个checkpoint)
+# Decay: 150000 → 188146 (20.0B, 38146 iters) — 原始计划不变
+#   hellaswag_synth 替换 finemath-4plus, wiki/wikihow_qa比例受1epoch约束调整
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 19073
+wsd_decay_iters: 38146
+train_iters: 188146
+target_tokens_b: 0
+
+# Optimizer params
+weight_decay: 1e-5
+clip_grad: '2.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0806-anneal-iter150k-v2
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0806-anneal-iter150k-load
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Annealing data mix (20B decay, hellaswag_synth 替换 finemath-4plus)
+# hellaswag_synth 数据量极小(43.6M), wiki/wikihow_qa 受1epoch约束
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                          Weight  ~Tokens  Available  Epochs  Lang
+# ultrafineweb-en-T0-hq (>=0.9)      0.531  10.62B    65.6B    0.162   EN   高质量web
+# dclm                               0.31    6.20B    35.6B    0.174   EN   blog+news+forum
+# hellaswag_synth                    0.002   0.04B    0.044B   0.918   EN   HellaSwag合成
+# wiki_2026                          0.08    1.60B     8.2B    0.195   EN   Wikipedia
+# wikihow_qa                         0.007   0.14B     0.157B  0.893   EN   HellaSwag相关
+# minimind-pretrain-t2t              0.03    0.60B     ~2.1B   0.286   ZH   中文对话
+# ultrafineweb-zh                    0.03    0.60B   266.7B    0.002   ZH   中文
+# rewritten-v1-20260706              0.01    0.20B     ~0.8B   0.250   ZH   中文改写
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.000  20.0B  EN=91%  ZH=9%  所有数据<1 epoch ✓
+# 注意: hellaswag_synth 0.918 epoch, wikihow_qa 0.893 epoch, 均接近上限
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/hellaswag_synth
+- GEN/wiki_2026
+- GEN/wikihow_qa
+- GEN/minimind-pretrain-t2t
+- GEN/ultrafineweb-zh
+- GEN/rewritten-v1-20260706
+dir_weights:
+- '0.531'
+- '0.31'
+- '0.002'
+- '0.08'
+- '0.007'
+- '0.03'
+- '0.03'
+- '0.01'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-anneal-0806-iter180k-resume
+
+# Distributed (方案A: 与另一job共享NPU, 用不同端口)
+master_port: 26020
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

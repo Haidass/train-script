@@ -1,0 +1,105 @@
+_meta:
+  created: '2026-08-09 08:40:00'
+  training_mode: fresh
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 100.0
+
+# Model architecture: 30L/576H/9H/3GQA, vocab 64k, tied embeddings, ~143M params
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD scheduler: lr=1.5e-3, 无退火 (wsd_decay_iters=0)
+# Fresh training 100B (190734 iters)
+# Phase breakdown:
+#   Warmup:  0 → 3814       (2.0B)
+#   Stable:  3814 → 190734   (98.0B, 186920 iters, lr=1.5e-3 恒定)
+#   Decay:   无 (wsd_decay_iters=0)
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 3814
+wsd_decay_iters: 0
+
+# Optimizer params
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# Training duration: 100B tokens (190734 iters x 524288 tokens/iter)
+train_iters: 190734
+target_tokens_b: 0
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-100b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Data mix (100B target, 4 datasets, fresh training)
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                Weight   ~Tokens  Available  Epochs  Lang
+# ultrafineweb-en-T0-hq   0.50   50.0B     65.6B    0.762   EN   高质量web(>=0.9)
+# dclm                    0.35   35.0B     35.6B    0.983   EN   blog+news+forum
+# math_all                0.05    5.0B     33.4B    0.150   EN   数学(含子目录)
+# ultrafineweb-zh         0.10   10.0B    266.7B    0.037   ZH   中文
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.00  100.0B  EN=90.0%  ZH=10.0%  所有数据<1 epoch ✓
+# 注意: dclm 利用率 98.3%，接近满 epoch
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.53'
+- '0.36'
+- '0.01'
+- '0.10'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-100B-lr1.5e-3
+
+# Distributed
+master_port: 26019
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

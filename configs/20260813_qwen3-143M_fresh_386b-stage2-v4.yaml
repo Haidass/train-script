@@ -1,0 +1,110 @@
+_meta:
+  created: '2026-08-20 11:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 100.0
+  experiment: 'Stage 2-v4: resume from iter545000, 100B, synthetic 40% (l3-qa+l3), 无退火'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD: warmup已完成, 当前在stable阶段, 无退火
+#   全局: Warmup 0→7629 (4B), Stable 7629→735734, 无decay
+#   本阶段: 545000→735734 (100B), 全部在stable区, lr=1.5e-3 恒定
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 0
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# 从 iter545000 继续训练 100B (190734 iters)
+# 545000 + 190734 = 735734
+train_iters: 735734
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Stage 2-v4: 100B, 合成数据40% (l3-qa+l3, qa占比稍高), 非合成60% (T0-hq+DCLM+finemath+zh)
+#
+# 原训练(0-545000, ~285.7B)消耗:
+#   T0-hq 178.7B(0.74ep), finemath 8.4B(0.74ep), zh 98.6B(0.74ep)
+#   DCLM/l3-qa/l3: 未使用 (全新)
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                  Weight   Tokens   Avail     Ep(本阶段) Ep(累计) Lang
+# ultrafineweb-en-T0-hq    0.184   18.4B    62.9B¹    0.29       0.82    EN  高质量web(>=0.9)
+# ultrafineweb-en-l3-qa    0.220   22.0B   294.2B     0.07       0.07    EN  合成(l3+QA增强)
+# ultrafineweb-en-l3       0.180   18.0B   189.7B     0.09       0.09    EN  合成(l3基础)
+# dclm                     0.123   12.3B    17.8B     0.69       0.69    EN  blog+news+forum
+# finemath-4plus           0.030    3.0B     3.0B¹    1.00       1.00    EN  数学
+# ultrafineweb-zh          0.263   26.3B    34.7B¹    0.76       0.97    ZH  中文
+# ─────────────────────────────────────────────────────────────────
+# ¹ Avail = 原总量 - 原训练已消耗量 (T0-hq: 241.6-178.7=62.9, finemath: 11.4-8.4=3.0, zh: 133.3-98.6=34.7)
+# 合成: 0.400 (40.0B, l3-qa:l3 = 11:9, qa占比稍高, 均远未满epoch)
+# 非合成: T0-hq 18.4B + DCLM 12.3B + finemath 3.0B + zh 26.3B = 60.0B
+# T0-hq:DCLM = 6:4, 所有非合成累计 ≤1.0 epoch ✓
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/ultrafineweb-en-l3-qa
+- GEN/ultrafineweb-en-l3
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.184'
+- '0.220'
+- '0.180'
+- '0.123'
+- '0.030'
+- '0.263'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-386b-stage2-v4
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

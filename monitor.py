@@ -93,10 +93,11 @@ class TrainingMetrics:
     """Parses Megatron/MindSpeed-LLM log lines for training metrics."""
 
     # Pattern: " iteration    10/ 300000 | ... loss  10.234 | ... lr 5.000e-04 | ... tflops 123.4 | ..."
+    # MindSpeed-LLM actual format: " iteration   10/ 200000 | ... learning rate: 1.500E-06 | ... throughput per GPU (TFLOP/s/GPU): 118.8 | ... lm loss: 1.133E+01 | grad norm: 10.049"
     ITER_PATTERN = re.compile(
         r'iteration\s+(\d+)\s*/\s*(\d+)\s*\|.*?'
         r'(?:consumed\s+samples|lm loss|loss)\s*[:\s]+([\d.eE+-]+).*?'
-        r'lr\s+([\d.eE+-]+).*?'
+        r'(?:lr|learning\s+rate)[:\s]+([\d.eE+-]+).*?'
         r'(?:tflops|throughput)\s+([\d.eE+-]+)?',
         re.DOTALL
     )
@@ -106,8 +107,10 @@ class TrainingMetrics:
         r'iteration\s+(\d+)\s*/\s*(\d+).*?lm loss[:\s]+([\d.eE+-]+)'
     )
 
-    LR_PATTERN = re.compile(r'lr[:\s]+([\d.eE+-]+)')
-    TFLOPS_PATTERN = re.compile(r'([\d.]+)\s*tflops')
+    # MindSpeed-LLM uses "learning rate:" not "lr:"
+    LR_PATTERN = re.compile(r'(?:lr|learning\s+rate)[:\s]+([\d.eE+-]+)')
+    # MindSpeed-LLM: "throughput per GPU (TFLOP/s/GPU): 118.8"
+    TFLOPS_PATTERN = re.compile(r'throughput per GPU.*?:\s*([\d.]+)', re.IGNORECASE)
     GRADNORM_PATTERN = re.compile(r'grad norm[:\s]+([\d.eE+-]+)')
     MEM_PATTERN = re.compile(r'mem\s+alloc:\s+([\d.]+)\s*GB|memory[:\s]+([\d.]+)\s*GB')
 
@@ -164,7 +167,10 @@ class TrainingMetrics:
             if gn_m:
                 self.grad_norm = float(gn_m.group(1))
 
-            return ("METRIC", f"iter {self.current_iter}/{self.total_iters} | loss {self.loss:.4f} | lr {self.lr} | {self.tflops or '?'} tflops")
+            lr_str = f"{self.lr:.2e}" if self.lr is not None else "N/A"
+            gn_str = f"{self.grad_norm:.2f}" if self.grad_norm is not None else "N/A"
+            tp_str = f"{self.tflops:.1f}" if self.tflops is not None else "N/A"
+            return ("METRIC", f"iter {self.current_iter}/{self.total_iters} | loss {self.loss:.4f} | lr {lr_str} | gn {gn_str} | {tp_str} TF/s")
 
         # Checkpoint save
         save_m = self.SAVE_PATTERN.search(line)
@@ -398,26 +404,28 @@ class TrainingMonitor:
     def display_summary(self):
         """Display training metrics summary."""
         print(f"\n{C['bold']}  Training Summary{C['reset']}")
-        print(f"  {'Node':<6} {'IP':<16} {'Iter':<20} {'Loss':<12} {'LR':<14} {'TFLOPS':<10} {'Errors':<8}")
-        print(f"  {'-'*90}")
+        print(f"  {'Node':<6} {'IP':<16} {'Iter':<20} {'Loss':<12} {'LR':<14} {'GN':<10} {'TFLOPS':<10} {'Errors':<8}")
+        print(f"  {'-'*100}")
 
         for node_rank, metrics in self.metrics.items():
             ip = self.machines[node_rank]["ip"]
             if metrics.current_iter > 0:
                 iter_str = f"{metrics.current_iter}/{metrics.total_iters}"
                 loss_str = f"{metrics.loss:.4f}" if metrics.loss else "N/A"
-                lr_str = f"{metrics.lr}" if metrics.lr else "N/A"
+                lr_str = f"{metrics.lr:.2e}" if metrics.lr else "N/A"
+                gn_str = f"{metrics.grad_norm:.2f}" if metrics.grad_norm else "N/A"
                 tflops_str = f"{metrics.tflops:.1f}" if metrics.tflops else "N/A"
             else:
                 iter_str = "waiting..."
                 loss_str = "-"
                 lr_str = "-"
+                gn_str = "-"
                 tflops_str = "-"
 
             err_count = len(metrics.errors)
             err_str = f"{C['red']}{err_count}{C['reset']}" if err_count > 0 else "0"
 
-            print(f"  N{node_rank:<5} {ip:<16} {iter_str:<20} {loss_str:<12} {lr_str:<14} {tflops_str:<10} {err_str:<8}")
+            print(f"  N{node_rank:<5} {ip:<16} {iter_str:<20} {loss_str:<12} {lr_str:<14} {gn_str:<10} {tflops_str:<10} {err_str:<8}")
 
     def run(self):
         """Main monitoring loop."""

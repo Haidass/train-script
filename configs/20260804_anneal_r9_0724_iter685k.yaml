@@ -61,6 +61,7 @@ ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
 # 英文web 5:3:2 (finepdfs:dclm:T0-hq), +wikihow 2%
 # 注意: dclm-edu 需先 tokenize (100 parquet, ~88GB, 预估~30B tokens)
 # ═══════════════════════════════════════════════════════════════════════════════
+# r9-anneal
 base_data_dir: /mnt/models/DATA_BIN
 data_dirs:
 - GEN/finepdfs-edu

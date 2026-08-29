@@ -1,0 +1,142 @@
+_meta:
+  created: '2026-08-25 04:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 20.0
+  experiment: 'v6a2-decay20b-r8-v5: resume from iter715000, 20B decay, v2数据+benchmark_train_clean(1.6%,无arithmark/无测试集泄露), lr 3e-4→3e-5'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD: 直接进入decay阶段
+#   全局: Warmup 0→7629, Stable 7629→715000 (已完成), Decay 715000→753146 (20B)
+#   decay_start = train_iters - wsd_decay_iters = 753146 - 38146 = 715000 (恰为当前ckpt)
+#   LR从1.5e-3降至3e-4 (5x骤降), 退火而非训练
+#   min_lr=3e-5 (匹配0724-anneal-r8验证过的退火LR)
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 38146
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# 从 iter715000 开始 decay 20B (38146 iters)
+# 715000 + 38146 = 753146
+train_iters: 753146
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2-decay20b-r8-v5
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 退火数据混合: v2基础数据 + benchmark_train_clean(1.6%)
+# 目标: 模型稳定阶段已用T0-hq训练386B, decay需不同分布数据
+#       dclm(blog/news/forum)提供新信号, 匹配0724-anneal-r8退火LR
+# v5调整: 加回benchmark_train(clean版), 从小数据集按比例分割权重
+#   benchmark_train_clean内容: mmlu(99816)+hellaswag(39816)+arc_easy(2238)+arc_challenge(1113)
+#   已清除: arithmark_gen(50k,含2.9%直接答案泄露) + 所有与测试集重叠的条目
+#   bin/idx已重新生成: 142983 seqs, 38.5M tokens, seq_count已验证
+#
+# ─────────────────────────────────────────────────────────────────
+# 大数据集 (84.2%):
+# Dataset                          Weight  ~Tokens  Avail.   Epochs  Lang  Target
+# ultrafineweb-en-T0-hq (>=0.9)     0.2500  5.00B   241.6B   0.021   EN   BLiMP+高质量web (+1% from ZH)
+# dclm                              0.2280  4.56B   127.9B   0.036   EN   blog/news/forum (新数据) ★★
+# wiki_2026                          0.12    2.40B    8.2B    0.29    EN   WikiText2↓+ARC
+# pg19                               0.084   1.68B    3.3B    0.51    EN   文学叙事→HellaSwag ★★ (↑)
+# finemath-4plus                     0.05    1.00B   16.7B    0.06    EN   Arithmark
+# minimind-pretrain-t2t              0.04    0.80B    2.1B    0.38    ZH   中文
+# ultrafineweb-zh-l3                 0.04    0.80B  103.4B    0.008   ZH   中文 (-1%→EN HQ)
+# rewritten-v1-20260706              0.02    0.40B    0.8B    0.50    ZH   中文改写
+# rewritten-v1-ebook-20260711        0.01    0.20B    0.1B    2.00    ZH   中文ebook
+#
+# 小数据集+benchmark_train (15.8%, 均≤4 epoch):
+# Dataset                          Weight  ~Tokens  Avail.  Epochs  Target
+# wikihow_qa                         0.0618  1.24B   0.31B    4.0x   HellaSwag ★★★ (↑)
+# cosmopedia-wikihow-L1              0.0676  1.35B   0.35B    3.9x   HellaSwag ★★★ (↑)
+# hs_syn                             0.0185  0.37B   0.09B    4.1x   HellaSwag(合成HS训练数据) ★★★ (↑)
+# ROCStories                         0.0024  0.05B   0.01B    4.8x   HellaSwag(叙事短篇) ★★ (↑)
+# benchmark_train_clean              0.0077  0.15B   0.038B   4.0x   ARC+HS+MMLU(无arithmark/无泄露) ★
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.0000  20.0B  EN=89.0%  ZH=11.0%
+# 真实web: 47.8% (T0-hq 25% + dclm 22.8%)
+# HS友好数据合计: pg19(8.4%)+wikihow(6.18%)+cosmopedia(6.76%)+hs_syn(1.85%)+ROCStories(0.24%)+benchmark_train_HS(0.53%) = 24.0%
+# benchmark_train_clean: 142983条, 38.5M tokens, 含mmlu/HS/ARC训练集(无arithmark,无测试集重叠), 4 epoch
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/wiki_2026
+- GEN/pg19
+- GEN/finemath-4plus
+- GEN/minimind-pretrain-t2t
+- GEN/ultrafineweb-zh-l3
+- GEN/rewritten-v1-20260706
+- GEN/rewritten-v1-ebook-20260711
+- GEN/wikihow_qa
+- GEN/cosmopedia-wikihow-L1
+- GEN/ROCStories
+- GEN/hs_syn
+- GEN/benchmark_train
+dir_weights:
+- '0.2500'
+- '0.2280'
+- '0.12'
+- '0.084'
+- '0.05'
+- '0.04'
+- '0.04'
+- '0.02'
+- '0.01'
+- '0.0618'
+- '0.0676'
+- '0.0024'
+- '0.0185'
+- '0.0077'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v6a2-decay20b-r8
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

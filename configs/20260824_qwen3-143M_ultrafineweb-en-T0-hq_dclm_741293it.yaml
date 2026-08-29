@@ -1,0 +1,83 @@
+_meta:
+  created: '2026-08-24 09:22:48'
+  training_mode: resume
+  nodes:
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 32
+  target_tokens_b: 0.0
+  total_data_tokens_b: 526.21
+  total_data_size_gb: 2104.86
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametures.sh
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+tp: 1
+pp: 1
+mbs: 2
+gbs: 128
+lr: 0.0015
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+train_iters: 741293
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2-decay40b
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/ultrafineweb-zh
+- GEN/wiki_2026
+- GEN/minimind-pretrain-t2t
+- GEN/finemath-4plus
+- GEN/rewritten-v1-20260706
+- GEN/tinystories_gpt4_clean
+- GEN/cosmopedia-wikihow-L1
+- GEN/wikihow_qa
+- GEN/benchmark_train
+- GEN/hs_syn
+- GEN/ROCStories
+- GEN/activitynet_captions
+dir_weights:
+- '0.404252'
+- '0.262923'
+- '0.150000'
+- '0.086600'
+- '0.026000'
+- '0.026000'
+- '0.008700'
+- '0.014525'
+- '0.008650'
+- '0.007850'
+- '0.002000'
+- '0.002300'
+- '0.000150'
+- '0.000050'
+data_cache_path: /mnt/models/dataset_cache_gen
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v6a2-decay40b
+master_port: 26019
+npus_per_node: 8
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+target_tokens_b: 0
+wsd_decay_iters: 76293
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

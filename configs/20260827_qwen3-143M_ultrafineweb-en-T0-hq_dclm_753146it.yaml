@@ -1,0 +1,83 @@
+_meta:
+  created: '2026-08-27 08:40:38'
+  training_mode: resume
+  nodes:
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 32
+  target_tokens_b: 0.0
+  total_data_tokens_b: 499.2
+  total_data_size_gb: 1996.8
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+tp: 1
+pp: 1
+mbs: 2
+gbs: 128
+lr: 3e-4
+min_lr: 3e-5
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+train_iters: 753146
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2-decay20b-r8-v5
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/wiki_2026
+- GEN/pg19
+- GEN/finemath-4plus
+- GEN/minimind-pretrain-t2t
+- GEN/ultrafineweb-zh-l3
+- GEN/rewritten-v1-20260706
+- GEN/rewritten-v1-ebook-20260711
+- GEN/wikihow_qa
+- GEN/cosmopedia-wikihow-L1
+- GEN/ROCStories
+- GEN/hs_syn
+- GEN/benchmark_train
+dir_weights:
+- '0.2500'
+- '0.2280'
+- '0.12'
+- '0.084'
+- '0.05'
+- '0.04'
+- '0.04'
+- '0.02'
+- '0.01'
+- '0.0618'
+- '0.0676'
+- '0.0024'
+- '0.0185'
+- '0.0077'
+data_cache_path: /mnt/models/dataset_cache_gen
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v6a2-decay20b-r8
+master_port: 26019
+npus_per_node: 8
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+target_tokens_b: 0
+wsd_decay_iters: 38146
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

@@ -1,0 +1,67 @@
+_meta:
+  created: '2026-08-17 02:53:26'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 0.0
+  total_data_tokens_b: 404.1
+  total_data_size_gb: 1616.41
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+tp: 1
+pp: 1
+mbs: 2
+gbs: 128
+lr: 0.0015
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+train_iters: 572204
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.48'
+- '0.12'
+- '0.05'
+- '0.35'
+data_cache_path: /mnt/models/dataset_cache_gen
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-358b-stage2
+master_port: 26019
+npus_per_node: 8
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+target_tokens_b: 0
+wsd_decay_iters: 0
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

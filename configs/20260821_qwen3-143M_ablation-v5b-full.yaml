@@ -1,0 +1,122 @@
+_meta:
+  created: '2026-08-21 03:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 50.0
+  experiment: 'Ablation v5b: resume from iter735734, 50B, pg19+wikihow+降中文, 无退火'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD: 已完成warmup, stable阶段继续, 无退火
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 0
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# 从 iter735734 继续训练 50B (95344 iters)
+# 735734 + 95344 = 831078
+train_iters: 831078
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/ablation-v5b-full
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Ablation v5b: pg19叙事 + wikihow操作指南 + 降中文 + 增DCLM
+#
+# v4原配比 → v5b变化:
+#   l3-qa  22.0% → 20.0% (微降, 仍为主体合成)
+#   l3     18.0% → 删除 (无明确收益)
+#   pg19   新增  → 15.0% (叙事小说, 针对HellaSwag)
+#   wikihow 新增 → 3.0%  (how-to指南, 针对PIQA; 330M数据, 50B×3%=1.5B, ~4.5ep)
+#   DCLM   12.3% → 15.0% (提高真实世界知识)
+#   zh     26.3% → 22.0% (降低, 释放容量给英文)
+#   T0-hq  18.4% → 22.0% (提高)
+#   finemath 3.0% → 3.0% (不变)
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                  Weight   Tokens   Avail    Ep    Lang  说明
+# ultrafineweb-en-T0-hq    0.220   11.0B     62.9B    0.18   EN  高质量web
+# ultrafineweb-en-l3-qa    0.200   10.0B    290B+     0.03   EN  QA合成(保留主体)
+# pg19                     0.150    7.5B      3.3B    2.27   EN  叙事小说(新增)
+# wikihow_qa               0.015    0.75B     0.16B   4.72   EN  how-to真实(新增)
+# cosmopedia-wikihow-L1    0.015    0.75B     0.17B   4.34   EN  how-to合成(新增)
+# dclm                     0.150    7.5B    127.9B    0.06   EN  blog/news/forum
+# finemath-4plus           0.030    1.5B      3.0B    0.50   EN  数学
+# ultrafineweb-zh          0.220   11.0B     34.7B    0.32   ZH  中文(降低)
+# ─────────────────────────────────────────────────────────────────
+# 合成: 23.0% (l3-qa 20% + cosmo-wikihow 1.5% + wikihow_qa算真实)
+# 叙事: 15.0% (pg19)
+# how-to: 3.0% (wikihow_qa + cosmo-wikihow)
+# 非合成: 59.0%
+# 英文: 78.0% (v4是73.7%, 提高4.3pp)
+# 中文: 22.0% (v4是26.3%, 降低4.3pp)
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/ultrafineweb-en-l3-qa
+- GEN/pg19
+- GEN/wikihow_qa
+- GEN/cosmopedia-wikihow-L1
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.220'
+- '0.200'
+- '0.150'
+- '0.015'
+- '0.015'
+- '0.150'
+- '0.030'
+- '0.220'
+data_cache_path: /mnt/models/dataset_cache_ablation_v5b
+
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v5b-full
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

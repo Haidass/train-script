@@ -1,0 +1,118 @@
+_meta:
+  created: '2026-08-13 14:00:00'
+  training_mode: resume
+  nodes: 
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 380.8
+  experiment: 'Stage 2/3: resume, 150B, T0-hq 25.2% + cosmopedia 18% + DCLM 16.8% + zh 35% + finemath 5%, 无退火'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD: warmup已完成, 当前在stable阶段, 无退火
+#   全局: Warmup 0→7629 (4B), Stable 7629→688076, Decay 688076→726222 (20B)
+#   本阶段: 286102→572204, 全部在stable区, 无退火
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 0
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# 阶段2: iter 286102 → 572204 (150B), 无退火
+# 阶段3: iter 572204 → 726222 (80.7B, 含20B退火)
+train_iters: 572204
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Stage 2: 150B, 英文部分混入30% cosmopedia, T0-hq:DCLM比例=6:4
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                  Weight   Tokens   Available  Epochs(本阶段)
+# ultrafineweb-en-T0-hq    0.252   37.8B    241.6B    0.16    EN
+# cosmopedia-web-v1        0.081   12.2B     9.7B     1.25    EN 合成(web rephrase)
+# cosmopedia-web-v2        0.065    9.8B     7.9B     1.25    EN 合成(web rephrase)
+# cosmopedia-stories       0.024    3.6B     2.9B     1.24    EN 合成(stories)
+# cosmopedia-stanford-L1   0.008    1.2B     1.0B     1.21    EN 合成(textbook)
+# cosmopedia-wikihow-L1    0.002    0.3B     0.2B     1.76    EN 合成(how-to)
+# dclm                     0.168   25.2B    17.8B     1.42    EN (DCLM高质量, 重复)
+# finemath-4plus           0.050    7.5B    11.4B     0.66    EN 数学
+# ultrafineweb-zh          0.350   52.5B   133.3B     0.39    ZH 中文
+# ─────────────────────────────────────────────────────────────────
+# 英文部分: cosmopedia 27.0B(30%) + T0-hq 37.8B(42%) + DCLM 25.2B(28%) = 90.0B
+# T0-hq:DCLM = 6:4, cosmopedia 1.25 epoch, DCLM 1.42 epoch (17.8B可用)
+# 本阶段原始数据: T0-hq 0.16ep, DCLM 1.42ep(重复), finemath 0.66ep, zh 0.39ep
+# 全局累计: T0-hq=142.8/241.6=0.59, dclm=25.2/17.8=1.42, finemath=9.0/11.4=0.79, zh=96.0/133.3=0.72
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/cosmopedia-web-samples-v1
+- GEN/cosmopedia-web-samples-v2
+- GEN/cosmopedia-stories
+- GEN/cosmopedia-stanford-L1
+- GEN/cosmopedia-wikihow-L1
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.252'
+- '0.081'
+- '0.065'
+- '0.024'
+- '0.008'
+- '0.002'
+- '0.168'
+- '0.050'
+- '0.350'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+
+
+
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-358b-stage2
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

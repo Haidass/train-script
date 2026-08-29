@@ -81,6 +81,7 @@ ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
 # - '0.02'
 # - '0.01'
 # data_cache_path: /mnt/models/dataset_cache_gen
+# r10-anneal
 base_data_dir: /mnt/models/DATA_BIN
 data_dirs:
 - GEN/finepdfs-edu

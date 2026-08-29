@@ -1,0 +1,104 @@
+_meta:
+  created: '2026-08-13 14:00:00'
+  training_mode: fresh
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 386.3
+  experiment: 'Fresh 386.3B, T0-hq+finemath+zh 全量1epoch, WSD 4B/362.3B/20B'
+
+# Model architecture: 30L/576H/9H/3GQA, vocab 64k, tied embeddings, ~143M params
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD scheduler: lr=1.5e-3, warmup=4B(7629it), decay=20B(38146it)
+# Fresh training 386.3B (736808 iters) — 全量1epoch, 无重复
+# Phase breakdown:
+#   Warmup:  0 → 7629        (4.0B)
+#   Stable:  7629 → 698662   (362.3B, 691033 iters, lr=1.5e-3 恒定)
+#   Decay:   698662 → 736808 (20.0B, 38146 iters, cosine decay → min_lr)
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 38146
+
+# Optimizer params
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# Training duration: 386.3B tokens (736808 iters x 524288 tokens/iter)
+train_iters: 736808
+target_tokens_b: 0
+
+# Checkpoint
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Data mix — 全量1epoch, 权重按数据量占比分配
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                Weight   Tokens   Available  Epochs  Lang
+# ultrafineweb-en-T0-hq   0.6254  241.6B    241.6B    1.00    EN   高质量web(>=0.9)
+# finemath-4plus          0.0295   11.4B     11.4B    1.00    EN   数学
+# ultrafineweb-zh         0.3451  133.3B    133.3B    1.00    ZH   中文
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.0000  386.3B  所有数据恰好1 epoch, 无重复
+# bin文件确认为uint32(4B/token), 实际token量为bin_size/4
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.6254'
+- '0.0295'
+- '0.3451'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+# Logging
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-fresh-386b-lr1.5e-3
+
+# Distributed
+master_port: 26019
+
+# Data loading
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+# Optimizer flags
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

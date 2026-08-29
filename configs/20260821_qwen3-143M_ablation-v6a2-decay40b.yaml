@@ -1,0 +1,115 @@
+_meta:
+  created: '2026-08-21 09:30:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 20.0
+  experiment: 'v6a2-decay20b: resume from iter665000, 20B decay, T0-hq+dclm+zh+wiki/qa, lr 1.5e-3→0'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametures.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+# WSD: 直接进入decay阶段
+#   全局: Warmup 0→7629, Stable 7629→665000 (已完成), Decay 665000→703146 (20B)
+#   decay_start = train_iters - wsd_decay_iters = 703146 - 38146 = 665000 (恰为当前ckpt)
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 38146
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+# 从 iter665000 开始 decay 20B (38146 iters)
+# 665000 + 38146 = 703146
+train_iters: 703146
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2-decay20b
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6a2
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 退火数据混合: stage2-decay配比, 去除hs_syn, wikihow_qa跑2ep, 新增swag(1ep)
+#
+# ─────────────────────────────────────────────────────────────────
+# Dataset                  Weight   Tokens   Available  Epochs  Lang  说明
+# ultrafineweb-en-T0-hq    0.444350    8.89B   241.57B    0.037  EN   高质量web
+# dclm                     0.285800    5.72B   127.87B    0.045  EN   blog+news+forum
+# ultrafineweb-zh          0.150000    3.00B   133.34B    0.023  ZH   中文(15%)
+# wiki_2026                0.043300    0.87B     8.21B    0.106  EN   百科
+# minimind-pretrain-t2t   0.026000    0.52B     2.07B    0.252  EN   t2t
+# finemath-4plus           0.026000    0.52B    11.41B    0.046  EN   数学
+# wikihow_qa               0.015700    0.31B     0.16B    2.000  EN   问答(2ep)
+# rewritten-v1-20260706   0.008700    0.17B     0.76B    0.230  EN   改写
+# swag                     0.000150    0.00B     0.00B    1.000  EN   SWAG(满ep)
+# ─────────────────────────────────────────────────────────────────
+# 合计: 1.000000  20.0B
+# 真实web: 73.0% (T0-hq 44.4% + dclm 28.6%)
+# 中文: 15.0%, 数学: 2.6%
+# 百科/t2t/改写: 7.8%, qa/swag: 1.6%
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/wiki_2026
+- GEN/wikihow_qa
+- GEN/minimind-pretrain-t2t
+- GEN/ultrafineweb-zh
+- GEN/rewritten-v1-20260706
+- GEN/swag
+dir_weights:
+- '0.444350'
+- '0.285800'
+- '0.026000'
+- '0.043300'
+- '0.015700'
+- '0.026000'
+- '0.150000'
+- '0.008700'
+- '0.000150'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+log_interval: 10
+save_interval: 2000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v6a2-decay40b
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

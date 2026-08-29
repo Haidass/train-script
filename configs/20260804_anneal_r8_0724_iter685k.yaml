@@ -61,6 +61,7 @@ ckpt_load_dir: /mnt/models/0724-anneal-load-iter685k
 # ─────────────────────────────────────────────────────────────────
 # 合计: 1.005  20.0B  EN=90.5%  ZH=10.0%  无blimp_grammar ✓  所有数据≤2 epochs ✓
 # ═══════════════════════════════════════════════════════════════════════════════
+# r8-anneal
 base_data_dir: /mnt/models/DATA_BIN
 data_dirs:
 - GEN/ultrafineweb-en-T0-hq

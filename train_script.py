@@ -326,6 +326,8 @@ def display_params(params, selected_machines, rank_table_path, world_size, train
     is_local_master = current and current["ip"] == master_ip
 
     model = MODEL_PRESETS.get(params["model_preset"], {})
+    if params.get("model_overrides"):
+        model = {**model, **params["model_overrides"]}
     npus_per_node = params["npus_per_node"]
     n_nodes = len(selected_machines)
 
@@ -630,6 +632,8 @@ def generate_node_script(node_rank, machine, params, selected_machines,
     """Generate a per-node training shell script."""
 
     model = MODEL_PRESETS.get(params["model_preset"], {})
+    if params.get("model_overrides"):
+        model = {**model, **params["model_overrides"]}
     master_ip = selected_machines[0]["ip"]
     n_nodes = len(selected_machines)
     npus_per_node = params["npus_per_node"]
@@ -640,7 +644,8 @@ def generate_node_script(node_rank, machine, params, selected_machines,
     if params.get('lr_decay_style') == 'WSD':
         sched = LR_SCHEDULERS.get(params.get('lr_scheduler', 'wsd-default'), {})
         # Allow YAML to override wsd_decay_iters directly (for resume experiments)
-        if params.get('wsd_decay_iters'):
+        # Use "is not None" instead of truthy check, so wsd_decay_iters=0 works correctly
+        if params.get('wsd_decay_iters') is not None:
             wsd_decay_iters = int(params['wsd_decay_iters'])
         else:
             wsd_decay_iters = calc_wsd_decay_iters(params['train_iters'], params['lr_warmup_iters'], sched)
@@ -648,7 +653,7 @@ def generate_node_script(node_rank, machine, params, selected_machines,
         # WSD decay style (exponential/linear/cosine), default is exponential
         wsd_style = params.get('lr_wsd_decay_style')
         if wsd_style:
-            wsd_decay_line += "\n    --lr-wsd-decay-style " + str(wsd_style) + " \\"
+            wsd_decay_line += "\n    --lr-wsd-decay-style " + str(wsd_style) + " \\\\"
 
     # Build data path scanning logic
     # If dir_weights is empty/missing or doesn't match data_dirs length, use pure mixing
@@ -1261,6 +1266,8 @@ def main():
     # ============================================================
     print(f"\n{C['bold']}Step 6: Validating configuration{C['reset']}")
     model_template = MODEL_TEMPLATES.get(params["model_preset"], {})
+    if params.get("model_overrides"):
+        model_template = {**model_template, **params["model_overrides"]}
     ctx = {
         "world_size": world_size,
         "n_nodes": n_nodes,

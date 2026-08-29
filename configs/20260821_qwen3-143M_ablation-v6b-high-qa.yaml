@@ -1,0 +1,97 @@
+_meta:
+  created: '2026-08-21 05:00:00'
+  training_mode: resume
+  nodes:
+  - 110.129.0.5
+  - 110.129.0.7
+  - 110.129.0.12
+  - 110.129.0.14
+  - 110.129.0.16
+  - 110.129.0.18
+  - 110.129.0.20
+  - 110.129.0.22
+  world_size: 64
+  target_tokens_b: 50.0
+  experiment: 'v6b: resume, 50B, l3-qa提到35%去掉l3, 测试高QA合成配比, 无退火'
+
+model_preset: qwen3-143M
+model_source_file: MindSpeed-LLM-v2.3.0/examples/mcore/qwen3/count_parametres.sh
+
+training_template: pretrain-default
+lr_scheduler: wsd-short-decay
+
+tokenizer_path: /mnt/models/TOKENIZER_GEN/tokenizer_sp_v3_64k
+seq_length: 4096
+
+tp: 1
+pp: 1
+npus_per_node: 8
+
+mbs: 2
+gbs: 128
+
+lr: 1.5e-3
+min_lr: 0
+lr_decay_style: WSD
+lr_warmup_iters: 7629
+wsd_decay_iters: 0
+
+weight_decay: 1e-5
+clip_grad: '1.0'
+adam_beta1: '0.9'
+adam_beta2: '0.95'
+initial_loss_scale: '4096'
+seed: '42'
+
+train_iters: 831078
+target_tokens_b: 0
+
+ckpt_save_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3-ablation-v6b-high-qa
+ckpt_load_dir: /mnt/models/00_TRAIN_RES/0809-fresh-386b-lr1.5e-3
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# v6b: l3-qa从22%提到35%, 去掉l3, 释放3%给T0-hq
+#   合成: 40% → 35% (微降)
+#   l3-qa占比: 22/40=55% → 35/35=100% (全部QA)
+#   问题: l3-qa是否严格优于l3? 更多QA合成是否更好?
+# ─────────────────────────────────────────────────────────────────
+# Dataset                  Weight   说明
+# ultrafineweb-en-T0-hq    0.234   微提(v4: 0.184), 吸收l3剩余
+# ultrafineweb-en-l3-qa    0.350   大幅提高(v4: 0.220)
+# dclm                     0.123   不变
+# finemath-4plus           0.030   不变
+# ultrafineweb-zh          0.263   不变
+# ─────────────────────────────────────────────────────────────────
+# 合成: 35.0% (全部l3-qa)  真实: 65.0%
+# ═══════════════════════════════════════════════════════════════════════════════
+base_data_dir: /mnt/models/DATA_BIN
+data_dirs:
+- GEN/ultrafineweb-en-T0-hq
+- GEN/ultrafineweb-en-l3-qa
+- GEN/dclm
+- GEN/finemath-4plus
+- GEN/ultrafineweb-zh
+dir_weights:
+- '0.234'
+- '0.350'
+- '0.123'
+- '0.030'
+- '0.263'
+data_cache_path: /mnt/models/dataset_cache_gen
+
+log_interval: 10
+save_interval: 5000
+eval_interval: 10000
+eval_iters: 0
+wandb_project: '0701'
+wandb_experiment: qwen3-143M-ablation-v6b-high-qa
+
+master_port: 26019
+
+data_split: 100,0,0
+num_dataset_builder_threads: 64
+num_workers: 32
+
+bf16: true
+use_distributed_optimizer: true
+overlap_grad_reduce: true

@@ -176,6 +176,106 @@ MODEL_TEMPLATES = {
         "qk_layernorm": True,
         "attention_softmax_in_fp32": True,
     },
+    # ----------------------------------------------------------
+    "qwen3-56M": {
+        "description": "Qwen3-56M — 20L/384H/6H/2GQA, custom vocab 64k, tied embeddings",
+        "source_file": "Custom config based on Qwen3 architecture",
+        "source_ref": "Custom: hidden=384 heads=6 ffn=1024 GQA=2 layers=20, tie_word_embeddings=True, head_dim=64, vocab=64000, ~56M params",
+        "num_layers": 20,
+        "hidden_size": 384,
+        "num_attention_heads": 6,
+        "ffn_hidden_size": 1024,       # ~2.67x hidden (SwiGLU)
+        "kv_channels": 64,             # 384 / 6 = 64 (head_dim)
+        "num_query_groups": 2,         # GQA: 2 KV groups for 6 heads (6/2=3)
+        "max_position_embeddings": 4096,
+        "padded_vocab_size": 64000,
+        "rotary_base": 100000,
+        "make_vocab_size_divisible_by": 1,
+        "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
+        "norm_epsilon": "1e-6",
+        "tokenizer_type": "PretrainedFromHF",
+        "normalization": "RMSNorm",
+        "position_embedding_type": "rope",
+        "activation": "swiglu",
+        "bias_linear": False,
+        "qk_layernorm": True,
+        "attention_softmax_in_fp32": True,
+    },
+    # ----------------------------------------------------------
+    "qwen3-263M": {
+        "description": "Qwen3-263M — 34L/768H/12H/4GQA, custom vocab 64k, tied embeddings",
+        "source_file": "Custom config based on Qwen3 architecture",
+        "source_ref": "Custom: hidden=768 heads=12 ffn=2048 GQA=4 layers=34, tie_word_embeddings=True, head_dim=64, vocab=64000, ~263M params",
+        "num_layers": 34,
+        "hidden_size": 768,
+        "num_attention_heads": 12,
+        "ffn_hidden_size": 2048,       # ~2.67x hidden (SwiGLU)
+        "kv_channels": 64,             # 768 / 12 = 64 (head_dim)
+        "num_query_groups": 4,         # GQA: 4 KV groups for 12 heads (12/4=3)
+        "max_position_embeddings": 4096,
+        "padded_vocab_size": 64000,
+        "rotary_base": 100000,
+        "make_vocab_size_divisible_by": 1,
+        "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
+        "norm_epsilon": "1e-6",
+        "tokenizer_type": "PretrainedFromHF",
+        "normalization": "RMSNorm",
+        "position_embedding_type": "rope",
+        "activation": "swiglu",
+        "bias_linear": False,
+        "qk_layernorm": True,
+        "attention_softmax_in_fp32": True,
+    },
+    # ----------------------------------------------------------
+    "qwen3-469M": {
+        "description": "Qwen3-469M — 28L/1152H/18H/6GQA, custom vocab 64k, tied embeddings",
+        "source_file": "Custom config based on Qwen3 architecture",
+        "source_ref": "Custom: hidden=1152 heads=18 ffn=3072 GQA=6 layers=28, tie_word_embeddings=True, head_dim=64, vocab=64000, ~470M params",
+        "num_layers": 28,
+        "hidden_size": 1152,
+        "num_attention_heads": 18,
+        "ffn_hidden_size": 3072,       # ~2.67x hidden (SwiGLU)
+        "kv_channels": 64,             # 1152 / 18 = 64 (head_dim)
+        "num_query_groups": 6,         # GQA: 6 KV groups for 18 heads (18/6=3, 3:1)
+        "max_position_embeddings": 4096,
+        "padded_vocab_size": 64000,
+        "rotary_base": 100000,
+        "make_vocab_size_divisible_by": 1,
+        "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
+        "norm_epsilon": "1e-6",
+        "tokenizer_type": "PretrainedFromHF",
+        "normalization": "RMSNorm",
+        "position_embedding_type": "rope",
+        "activation": "swiglu",
+        "bias_linear": False,
+        "qk_layernorm": True,
+        "attention_softmax_in_fp32": True,
+    },
+    # ----------------------------------------------------------
+    "qwen3-803M": {
+        "description": "Qwen3-803M — 28L/1536H/24H/8GQA, custom vocab 64k, tied embeddings",
+        "source_file": "Custom config based on Qwen3 architecture",
+        "source_ref": "Custom: hidden=1536 heads=24 ffn=4096 GQA=8 layers=28, tie_word_embeddings=True, head_dim=64, vocab=64000, ~803M params",
+        "num_layers": 28,
+        "hidden_size": 1536,
+        "num_attention_heads": 24,
+        "ffn_hidden_size": 4096,       # ~2.67x hidden (SwiGLU)
+        "kv_channels": 64,             # 1536 / 24 = 64 (head_dim)
+        "num_query_groups": 8,         # GQA: 8 KV groups for 24 heads (24/8=3, 3:1)
+        "max_position_embeddings": 4096,
+        "padded_vocab_size": 64000,
+        "rotary_base": 100000,
+        "make_vocab_size_divisible_by": 1,
+        "spec": "mindspeed_llm.tasks.models.spec.qwen3_spec layer_spec",
+        "norm_epsilon": "1e-6",
+        "tokenizer_type": "PretrainedFromHF",
+        "normalization": "RMSNorm",
+        "position_embedding_type": "rope",
+        "activation": "swiglu",
+        "bias_linear": False,
+        "qk_layernorm": True,
+        "attention_softmax_in_fp32": True,
+    },
 }
 
 
